@@ -1302,21 +1302,35 @@ jobs:
           elif [ "$KSU_MANAGER" = "KowSU" ]; then
             # KowSU tidak cocok dengan 10_enable_susfs_for_ksu.patch upstream (sucompat/supercall
             # sudah diubah, dan hook syscall-table diganti hook manual SUSFS). Pakai patch KowSU
-            # yang sudah di-merge dan dikompilasi: dibuat terhadap KowSU master 44758e1.
-            KOWSU_PATCH_URL="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/kowsu-susfs/kowsu-susfs-44758e1.patch"
-            KOWSU_PATCH="$TMPD/kowsu-susfs.patch"
-            curl -fsSL --retry 3 --retry-delay 2 -o "$KOWSU_PATCH" "$KOWSU_PATCH_URL" && [ -s "$KOWSU_PATCH" ] \
-              || die "Gagal unduh patch KowSU+SUSFS: $KOWSU_PATCH_URL"
-            if patch -d "$KSU_ROOT" -p1 -R --batch --dry-run -s -f < "$KOWSU_PATCH" >/dev/null 2>&1; then
-              echo "✅ Patch SUSFS sudah terpasang di KowSU"
-            elif patch -d "$KSU_ROOT" -p1 --forward --batch --dry-run < "$KOWSU_PATCH" >"$TMPD/kowsu-dry.log" 2>&1; then
-              patch -d "$KSU_ROOT" -p1 --forward --batch -s --no-backup-if-mismatch < "$KOWSU_PATCH" \
-                || die "Patch KowSU+SUSFS gagal saat diterapkan"
-              echo "✅ Patch SUSFS berhasil dipasang di KowSU"
-              grep -qi "fuzz" "$TMPD/kowsu-dry.log" && echo "::warning::Patch KowSU+SUSFS diterapkan dengan fuzz; periksa hasilnya."
-            else
+            # yang sudah di-merge. Dicoba dari yang terbaru ke yang lama; yang pertama cocok dipakai.
+            #   kowsu-susfs-9c3618d: dibuat terhadap KowSU master 9c3618d (2026-11-29)
+            #   kowsu-susfs-44758e1: dibuat terhadap KowSU 44758e1 (lebih lama)
+            KOWSU_PATCH_BASE="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/kowsu-susfs"
+            KOWSU_PATCH_NAMES="kowsu-susfs-9c3618d.patch kowsu-susfs-44758e1.patch"
+            KOWSU_DONE=0
+            for KOWSU_NAME in $KOWSU_PATCH_NAMES; do
+              KOWSU_PATCH_URL="$KOWSU_PATCH_BASE/$KOWSU_NAME"
+              KOWSU_PATCH="$TMPD/$KOWSU_NAME"
+              curl -fsSL --retry 3 --retry-delay 2 -o "$KOWSU_PATCH" "$KOWSU_PATCH_URL" && [ -s "$KOWSU_PATCH" ] \
+                || die "Gagal unduh patch KowSU+SUSFS: $KOWSU_PATCH_URL"
+              if patch -d "$KSU_ROOT" -p1 -R --batch --dry-run -s -f < "$KOWSU_PATCH" >/dev/null 2>&1; then
+                echo "✅ Patch SUSFS sudah terpasang di KowSU ($KOWSU_NAME)"
+                KOWSU_DONE=1
+                break
+              elif patch -d "$KSU_ROOT" -p1 --forward --batch --dry-run < "$KOWSU_PATCH" >"$TMPD/kowsu-dry.log" 2>&1; then
+                patch -d "$KSU_ROOT" -p1 --forward --batch -s --no-backup-if-mismatch < "$KOWSU_PATCH" \
+                  || die "Patch KowSU+SUSFS ($KOWSU_NAME) gagal saat diterapkan"
+                echo "✅ Patch SUSFS berhasil dipasang di KowSU ($KOWSU_NAME)"
+                grep -qi "fuzz" "$TMPD/kowsu-dry.log" && echo "::warning::Patch KowSU+SUSFS ($KOWSU_NAME) diterapkan dengan fuzz; periksa hasilnya."
+                KOWSU_DONE=1
+                break
+              else
+                echo "ℹ️ $KOWSU_NAME tidak cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}, mencoba patch berikutnya..."
+              fi
+            done
+            if [ "$KOWSU_DONE" != 1 ]; then
               cat "$TMPD/kowsu-dry.log"
-              echo "::warning::Patch KowSU+SUSFS tidak cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}} (dibuat untuk master 44758e1). SUSFS dinonaktifkan untuk build ini."
+              echo "::warning::Tidak ada patch KowSU+SUSFS ($KOWSU_PATCH_NAMES) yang cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}. SUSFS dinonaktifkan untuk build ini."
               SUSFS_SUPPORT=false
               echo "SUSFS_SUPPORT=false" >> "$GITHUB_ENV"
             fi
