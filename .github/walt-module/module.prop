@@ -1,6 +1,0 @@
-id=cryo_walt
-name=Cryo WALT Governor
-version=__VERSION__
-versionCode=__VERSIONCODE__
-author=Codename-riho
-description=Loads the sched-walt.ko built together with the Cryo kernel and selects the walt cpufreq governor after boot. Skips safely if the module does not match the running kernel or a previous load crashed.

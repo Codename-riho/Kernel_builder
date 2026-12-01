@@ -2448,19 +2448,8 @@ jobs:
             # Jangan menulis simbol yang tidak ada: olddefconfig membuangnya dan hasilnya tidak berubah.
             # Di tree Qualcomm (CLO/GKICA) walt adalah bagian modul sched-walt (CONFIG_SCHED_WALT, tristate)
             # dan tidak punya simbol CPU_FREQ_DEFAULT_GOV_WALT, jadi tidak bisa jadi default lewat Kconfig.
-            is_tristate() {
-              find . -name 'Kconfig*' -type f -print0 | xargs -0 awk -v s="$1" \
-                'FNR==1{cur=0} $1=="config"||$1=="menuconfig"{cur=($2==s);next} cur && $1=="tristate"{found=1} END{exit !found}'
-            }
-            if has_sym SCHED_WALT && is_tristate SCHED_WALT; then
-              # Dibangun sebagai modul (sched-walt.ko, berisi governor "walt"); dipilih saat runtime lewat modul pemuat
-              scripts/config --file "$CONFIG_PATH" -m CONFIG_SCHED_WALT
-              grep -qx "CONFIG_SCHED_WALT=m" "$CONFIG_PATH" \
-                || { echo "::error::CONFIG_SCHED_WALT=m gagal diset di $CONFIG_PATH"; exit 1; }
-              echo "WALT_MODULE=true" >> "$GITHUB_ENV"
-              echo "✅ CONFIG_SCHED_WALT=m (sched-walt.ko akan dibangun & dipaketkan sebagai modul Cryo-WALT)"
-            elif has_sym SCHED_WALT; then
-              echo "::warning::CONFIG_SCHED_WALT bukan tristate di tree ini, tidak bisa dijadikan modul. Governor tetap schedutil."
+            if has_sym SCHED_WALT; then
+              echo "::warning::walt tidak bisa dijadikan default governor lewat Kconfig di tree ini: walt adalah bagian modul sched-walt (CONFIG_SCHED_WALT) dan tidak punya CPU_FREQ_DEFAULT_GOV_WALT. Defconfig governor tidak diubah, default tetap schedutil."
             else
               echo "::warning::walt tidak ada di Kconfig tree ini. Defconfig governor tidak diubah, default tetap schedutil."
             fi
@@ -2600,14 +2589,6 @@ jobs:
                         echo "::warning::[$VARIANT_NAME] $c tidak aktif di .config akhir" ;;
             esac
           done
-          if [ "${WALT_MODULE:-}" = "true" ]; then
-            if grep -qx 'CONFIG_SCHED_WALT=m' "$CONFIG_OUT"; then
-              echo "$VARIANT_NAME CONFIG_SCHED_WALT=m ok" >> "$CHECK_FILE"; echo "  ✔ CONFIG_SCHED_WALT=m"
-            else
-              echo "$VARIANT_NAME CONFIG_SCHED_WALT=m miss" >> "$CHECK_FILE"
-              echo "::warning::[$VARIANT_NAME] CONFIG_SCHED_WALT=m tidak aktif di .config akhir"
-            fi
-          fi
           
       - name: "🎶 Build kernel (custom-tools)"
         if: ${{ env.TOOLCHAIN_TYPE == 'custom-tools' }}
@@ -2650,14 +2631,6 @@ jobs:
                         echo "::warning::[$VARIANT_NAME] $c tidak aktif di .config akhir" ;;
             esac
           done
-          if [ "${WALT_MODULE:-}" = "true" ]; then
-            if grep -qx 'CONFIG_SCHED_WALT=m' out/.config; then
-              echo "$VARIANT_NAME CONFIG_SCHED_WALT=m ok" >> "$CHECK_FILE"; echo "  ✔ CONFIG_SCHED_WALT=m"
-            else
-              echo "$VARIANT_NAME CONFIG_SCHED_WALT=m miss" >> "$CHECK_FILE"
-              echo "::warning::[$VARIANT_NAME] CONFIG_SCHED_WALT=m tidak aktif di .config akhir"
-            fi
-          fi
 
           # Diagnosa ZRAM/LZ4: hanya dicetak kalau LZ4 tidak aktif
           case "$ENABLED" in
@@ -2679,14 +2652,6 @@ jobs:
           # --skip_encoding_btf_enum64 tetap dipertahankan karena BTF 5.15 belum mengenal enum64.
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
-
-          # sched-walt.ko: hanya bila CONFIG_SCHED_WALT=m. Dipasang ke out/modroot supaya modul ikut ditandatangani
-          # dengan kunci build ini (vermagic + signature harus cocok dengan Image varian ini).
-          if [ "${WALT_MODULE:-}" = "true" ] && grep -qx 'CONFIG_SCHED_WALT=m' out/.config; then
-            make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" modules 2>&1 | tee -a "$WORK_DIR/build_full.log"
-            rm -rf out/modroot
-            make ARCH=arm64 LLVM=1 $HOST O=out INSTALL_MOD_PATH="$PWD/out/modroot" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install 2>&1 | tee -a "$WORK_DIR/build_full.log"
-          fi
                                   
       - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
         if: failure()
@@ -2737,29 +2702,6 @@ jobs:
            fi
            [ -f "$src" ] || { echo "::error::Image tidak ditemukan: $src"; exit 1; }
            cp "$src" "out/dist/${OUTPUT_NAME}"
-
-           # sched-walt.ko (modul governor walt), dinamai per varian agar cocok dengan Image-nya
-           if [ "${WALT_MODULE:-}" = "true" ]; then
-             if [ "$TOOLCHAIN_TYPE" = "custom-tools" ]; then
-               ko=$(find "${KERNEL_LOC_DIR}/${KERNEL_NAME}/out/modroot" -name sched-walt.ko -print -quit 2>/dev/null || true)
-             else
-               ko=$(find out/dist -name sched-walt.ko -print -quit 2>/dev/null || true)
-               [ -n "$ko" ] || ko=$(find out -path '*staging*' -name sched-walt.ko -print -quit 2>/dev/null || true)
-             fi
-             if [ -n "$ko" ] && [ -f "$ko" ]; then
-               cp "$ko" "out/dist/sched-walt.${OUTPUT_NAME#Image.}.ko"
-               echo "sched-walt.ko dari: $ko"
-               { modinfo -F vermagic "$ko" 2>/dev/null || strings "$ko" | grep -m1 '^vermagic='; } || true
-               if tail -c 64 "$ko" | grep -q 'Module signature appended'; then
-                 echo "✔ modul bertanda tangan"
-               else
-                 echo "::warning::sched-walt.ko tidak bertanda tangan; kernel dengan MODULE_SIG_FORCE/PROTECT akan menolaknya"
-               fi
-             else
-               echo "::warning::sched-walt.ko tidak ditemukan setelah build; modul Cryo-WALT tidak dibuat untuk varian ini"
-             fi
-           fi
-
            echo "${BUILD_TIME}" > out/dist/build_date.txt   # tanggal localversion, dipakai notifikasi Telegram
            ls -lh "out/dist/${OUTPUT_NAME}"
            # show build_tools for debugging
@@ -2774,7 +2716,6 @@ jobs:
             ${{ env.WORK_DIR }}/out/dist/${{ env.OUTPUT_NAME }}
             ${{ env.WORK_DIR }}/out/dist/build_tools.txt
             ${{ env.WORK_DIR }}/out/dist/build_date.txt
-            ${{ env.WORK_DIR }}/out/dist/sched-walt.*.ko
           retention-days: 3
 
       - name: 🔍 Check Space (Post-Build)
@@ -2981,50 +2922,6 @@ jobs:
           echo "date_wib=$DATE_WIB" >> "$GITHUB_OUTPUT"
           echo "✅ Package created: $ZIP_NAME"
           
-      - name: "📥 Checkout modul Cryo-WALT"
-        if: needs.build-kernels.result == 'success'
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: .github/walt-module
-          sparse-checkout-cone-mode: true
-          path: walt-src
-
-      - name: "🧬 Create Cryo-WALT module package"
-        if: needs.build-kernels.result == 'success'
-        id: walt
-        run: |
-          set -euo pipefail
-          KOS=$(find ./artifacts -type f -name 'sched-walt.*.ko' | sort)
-          if [ -z "$KOS" ]; then
-            echo "::notice::Tidak ada sched-walt.ko di artifact; modul Cryo-WALT dilewati"
-            echo "has_module=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
-          M=walt-pkg
-          rm -rf "$M"; mkdir -p "$M/walt"
-          cp walt-src/.github/walt-module/service.sh "$M/service.sh"
-          sed -e "s/__VERSION__/${DATE_WIB}/" -e "s/__VERSIONCODE__/$(echo "$DATE_WIB" | tr -d -)/" \
-            walt-src/.github/walt-module/module.prop > "$M/module.prop"
-          for ko in $KOS; do cp "$ko" "$M/walt/"; done
-          chmod 755 "$M/service.sh"
-          WZIP="Cryo-WALT-${DATE_WIB}.zip"
-          (cd "$M" && zip -r9 "../$WZIP" . -x '.git/*')
-          echo "WALT_ZIP=$WZIP" >> "$GITHUB_ENV"
-          echo "has_module=true" >> "$GITHUB_OUTPUT"
-          echo "date_wib=$DATE_WIB" >> "$GITHUB_OUTPUT"
-          echo "✅ $WZIP:"; unzip -l "$WZIP"
-
-      - name: "📤 Upload Cryo-WALT module artifact"
-        if: needs.build-kernels.result == 'success' && steps.walt.outputs.has_module == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: Cryo-WALT-${{ steps.walt.outputs.date_wib }}
-          path: ${{ env.WALT_ZIP }}
-          archive: false
-          retention-days: 30
-          if-no-files-found: error
-
       - name: "📤 Upload kernel ZIP artifact"
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
