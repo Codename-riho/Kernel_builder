@@ -2410,62 +2410,6 @@ jobs:
           # Bukti hasil akhir
           grep -nE "LINUX_COMPILE_(BY|HOST)" "$F"
 
-      - name: "⚖️ Set CPU Governor to Enhance walt"
-        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
-        run: |
-          set -euo pipefail
-
-          CONFIG_PATH="arch/arm64/configs/${DEFCONFIG_NAME}"
-          [ -f "$CONFIG_PATH" ] || { echo "::error::Defconfig tidak ditemukan: $CONFIG_PATH"; exit 1; }
-
-          # Indeks simbol Kconfig sekali jalan (config/menuconfig yang benar-benar didefinisikan tree ini)
-          KSYMS="$(mktemp)"
-          { find . -name 'Kconfig*' -type f -print0 \
-              | xargs -0 grep -h -E '^[[:space:]]*(menu)?config[[:space:]]+[A-Za-z0-9_]+' || true; } \
-              | awk '{print $2}' | sort -u > "$KSYMS"
-          has_sym() { grep -qx -- "$1" "$KSYMS"; }
-
-          echo "⚙️ Mengatur CPU Governor default ke 'walt'..."
-
-          # uclamp ikut diaktifkan, tapi hanya bila simbolnya ada (tidak menulis simbol kosong ke defconfig)
-          for s in UCLAMP_TASK UCLAMP_TASK_GROUP; do
-            if has_sym "$s"; then
-              scripts/config --file "$CONFIG_PATH" -e "CONFIG_$s"
-            fi
-          done
-
-          if has_sym CPU_FREQ_GOV_WALT && has_sym CPU_FREQ_DEFAULT_GOV_WALT; then
-            # walt memang bisa menjadi default governor di tree ini
-            scripts/config --file "$CONFIG_PATH" \
-              -e CONFIG_CPU_FREQ_GOV_WALT \
-              -e CONFIG_CPU_FREQ_DEFAULT_GOV_WALT \
-              -d CONFIG_CPU_FREQ_GOV_SCHEDUTIL \
-              -d CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
-              -d CONFIG_CPU_FREQ_DEFAULT_GOV_POWERSAVE \
-              -d CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE \
-              -d CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND \
-              -d CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE \
-              -d CONFIG_CPU_FREQ_DEFAULT_GOV_INTERACTIVE \
-              -d CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
-
-            grep -qx "CONFIG_CPU_FREQ_DEFAULT_GOV_WALT=y" "$CONFIG_PATH" \
-              || { echo "::error::Default governor walt gagal diset di $CONFIG_PATH"; exit 1; }
-
-            # Dicek lagi di .config akhir (setelah olddefconfig) oleh langkah build
-            echo "EXTRA_CHECK_CONFIGS=${EXTRA_CHECK_CONFIGS:-} CONFIG_CPU_FREQ_DEFAULT_GOV_WALT" >> "$GITHUB_ENV"
-            echo "✅ Default governor = walt"
-          else
-            # Jangan menulis simbol yang tidak ada: olddefconfig membuangnya dan hasilnya tidak berubah.
-            # Di tree Qualcomm (CLO/GKICA) walt adalah bagian modul sched-walt (CONFIG_SCHED_WALT, tristate)
-            # dan tidak punya simbol CPU_FREQ_DEFAULT_GOV_WALT, jadi tidak bisa jadi default lewat Kconfig.
-            if has_sym SCHED_WALT; then
-              echo "::warning::walt tidak bisa dijadikan default governor lewat Kconfig di tree ini: walt adalah bagian modul sched-walt (CONFIG_SCHED_WALT) dan tidak punya CPU_FREQ_DEFAULT_GOV_WALT. Defconfig governor tidak diubah, default tetap schedutil."
-            else
-              echo "::warning::walt tidak ada di Kconfig tree ini. Defconfig governor tidak diubah, default tetap schedutil."
-            fi
-          fi
-          rm -f "$KSYMS"
-
       - name: "🛡️ Guard VINTF"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         run: |
@@ -3038,7 +2982,7 @@ jobs:
           <b>📦 Build Information:</b>
           • Kernel: <code>Linux ${KVER_SHOW}</code>
           • Android: <code>13-16</code>
-          • Branch: <code>GKICA</code> (android13-5.15-lts + kernel.lnx.5.15.r16-rel)
+          • Branch: <code>GKICA</code> (GKI + CLO)
           • Device: <code>${DEVICE_NAME}</code>
 
           <b>👾 Configuration:</b>
