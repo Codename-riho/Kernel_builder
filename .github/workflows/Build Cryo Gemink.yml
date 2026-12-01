@@ -1059,7 +1059,7 @@ jobs:
           for p in $PATCHES; do
             f="/tmp/ds_$(basename "$p")"
             echo "📥 Mengunduh $p"
-            curl -fsSL --retry 3 --retry-delay 5 -o "$f" "$DS_RAW/$p" \
+            curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 120 -o "$f" "$DS_RAW/$p" \
               || die "Gagal mengunduh patch Droidspaces: $p"
 
             if git apply --check -R --ignore-whitespace "$f" >/dev/null 2>&1; then
@@ -1125,6 +1125,12 @@ jobs:
               echo "::warning::CONFIG_${o}=y terdeteksi di $CFG - berisiko merusak kABI (bootloop)"
             fi
           done
+
+          # --- 5. Catat daftar CONFIG untuk dicek lagi di .config akhir (setelah olddefconfig) ---
+          # Dependensi bisa membuang opsi diam-diam; langkah build memeriksanya dan memberi peringatan.
+          DS_CHECK=""
+          for o in $REQUIRED $OPTIONAL; do DS_CHECK="$DS_CHECK CONFIG_$o"; done
+          echo "EXTRA_CHECK_CONFIGS=${EXTRA_CHECK_CONFIGS:-}${DS_CHECK}" >> "$GITHUB_ENV"
 
           echo "✅ Droidspaces: patch kABI + defconfig siap (kernel $KVER.$KPL)"
           
@@ -2534,21 +2540,27 @@ jobs:
           CONFIG_PATH="arch/arm64/configs/${DEFCONFIG_NAME}"
           [ -f "$CONFIG_PATH" ] || { echo "::error::Defconfig tidak ditemukan: $CONFIG_PATH"; exit 1; }
 
+          # Indeks simbol Kconfig sekali jalan (config/menuconfig yang benar-benar didefinisikan tree ini)
+          KSYMS="$(mktemp)"
+          { find . -name 'Kconfig*' -type f -print0 \
+              | xargs -0 grep -h -E '^[[:space:]]*(menu)?config[[:space:]]+[A-Za-z0-9_]+' || true; } \
+              | awk '{print $2}' | sort -u > "$KSYMS"
+          has_sym() { grep -qx -- "$1" "$KSYMS"; }
+
           echo "⚙️ Mengatur CPU Governor default ke 'walt'..."
 
-          # Simbol walt SELALU ditambahkan ke defconfig. Schedutil dan default governor lain baru
-          # dimatikan bila walt memang didefinisikan di Kconfig tree ini; kalau tidak, simbol walt
-          # dibuang olddefconfig dan tanpa schedutil governor bawaan jatuh ke "performance" (boros baterai).
-          scripts/config --file "$CONFIG_PATH" \
-            -e CONFIG_CPU_FREQ_GOV_WALT \
-            -e CONFIG_UCLAMP_TASK \
-            -e CONFIG_UCLAMP_TASK_GROUP \
-            -e CONFIG_CPU_FREQ_DEFAULT_GOV_WALT
+          # uclamp ikut diaktifkan, tapi hanya bila simbolnya ada (tidak menulis simbol kosong ke defconfig)
+          for s in UCLAMP_TASK UCLAMP_TASK_GROUP; do
+            if has_sym "$s"; then
+              scripts/config --file "$CONFIG_PATH" -e "CONFIG_$s"
+            fi
+          done
 
-          WALT_REAL=0
-          if grep -rqE '^[[:space:]]*config[[:space:]]+CPU_FREQ_GOV_WALT[[:space:]]*$' --include='Kconfig*' . ; then
-            WALT_REAL=1
+          if has_sym CPU_FREQ_GOV_WALT && has_sym CPU_FREQ_DEFAULT_GOV_WALT; then
+            # walt memang bisa menjadi default governor di tree ini
             scripts/config --file "$CONFIG_PATH" \
+              -e CONFIG_CPU_FREQ_GOV_WALT \
+              -e CONFIG_CPU_FREQ_DEFAULT_GOV_WALT \
               -d CONFIG_CPU_FREQ_GOV_SCHEDUTIL \
               -d CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
               -d CONFIG_CPU_FREQ_DEFAULT_GOV_POWERSAVE \
@@ -2557,22 +2569,25 @@ jobs:
               -d CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE \
               -d CONFIG_CPU_FREQ_DEFAULT_GOV_INTERACTIVE \
               -d CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
-          else
-            echo "::notice::CPU_FREQ_GOV_WALT tidak ada di Kconfig tree ini; ditambahkan ke defconfig, schedutil tetap aktif sebagai cadangan"
-          fi
 
-          # Verifikasi
-          grep -qx "CONFIG_CPU_FREQ_GOV_WALT=y" "$CONFIG_PATH" \
-            || { echo "::error::CONFIG_CPU_FREQ_GOV_WALT gagal diset"; exit 1; }
-          grep -qx "CONFIG_CPU_FREQ_DEFAULT_GOV_WALT=y" "$CONFIG_PATH" \
-            || { echo "::error::Default governor walt gagal diset"; exit 1; }
+            grep -qx "CONFIG_CPU_FREQ_DEFAULT_GOV_WALT=y" "$CONFIG_PATH" \
+              || { echo "::error::Default governor walt gagal diset di $CONFIG_PATH"; exit 1; }
 
-          if [ "$WALT_REAL" = 1 ]; then
+            # Dicek lagi di .config akhir (setelah olddefconfig) oleh langkah build
+            echo "EXTRA_CHECK_CONFIGS=${EXTRA_CHECK_CONFIGS:-} CONFIG_CPU_FREQ_DEFAULT_GOV_WALT" >> "$GITHUB_ENV"
             echo "✅ Default governor = walt"
           else
-            echo "✅ Simbol walt ditambahkan ke defconfig (governor aktif tetap schedutil)"
+            # Jangan menulis simbol yang tidak ada: olddefconfig membuangnya dan hasilnya tidak berubah.
+            # Di tree Qualcomm (CLO/GKICA) walt adalah bagian modul sched-walt (CONFIG_SCHED_WALT, tristate)
+            # dan tidak punya simbol CPU_FREQ_DEFAULT_GOV_WALT, jadi tidak bisa jadi default lewat Kconfig.
+            if has_sym SCHED_WALT; then
+              echo "::warning::walt tidak bisa dijadikan default governor lewat Kconfig di tree ini: walt adalah bagian modul sched-walt (CONFIG_SCHED_WALT) dan tidak punya CPU_FREQ_DEFAULT_GOV_WALT. Defconfig governor tidak diubah, default tetap schedutil."
+            else
+              echo "::warning::walt tidak ada di Kconfig tree ini. Defconfig governor tidak diubah, default tetap schedutil."
+            fi
           fi
-                    
+          rm -f "$KSYMS"
+
       - name: "🛡️ Guard VINTF"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         run: |
@@ -2690,6 +2705,7 @@ jobs:
           echo "Membaca $CONFIG_OUT"
 
           CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE CONFIG_KPROFILES CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
             [ "${KSU_MANAGER:-}" = "SukiSU-Nova+KPM" ] && CHECK_LIST="$CHECK_LIST CONFIG_KPM"
@@ -2728,6 +2744,7 @@ jobs:
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
           CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE CONFIG_KPROFILES CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
             [ "${KSU_MANAGER:-}" = "SukiSU-Nova+KPM" ] && CHECK_LIST="$CHECK_LIST CONFIG_KPM"
