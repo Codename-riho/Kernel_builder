@@ -2869,6 +2869,9 @@ jobs:
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
           ZIP_NAME="CryoKernel_AK3-${DATE_WIB}.zip"
           cd AnyKernel3
+          # anykernel.sh aborts unless SHA256SUMS covers the selected image
+          sha256sum Image.* > SHA256SUMS
+          cat SHA256SUMS
           zip -r9 "../$ZIP_NAME" * -x .git/*
           cd ..
           
