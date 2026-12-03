@@ -72,11 +72,6 @@ on:
         required: true
         type: boolean
         default: true
-      susfs_commit:
-        description: "Commit hash SUSFS4KSU (kosongkan untuk mengambil versi terbaru)"
-        required: false
-        type: string
-        default: "" 
       kernelSpoofVersion:
         description: "Spoof versi kernel di uname -r (format: X.Y atau X.Y.Z, kosong = nonaktif)"
         required: false
@@ -114,7 +109,6 @@ jobs:
       SUSFS_SUPPORT: "${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}"   # bawaan: aktif
       KSU_MANAGER: "${{ inputs.ksu_manager || 'BakaSU' }}"
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
-      SUSFS_COMMIT: "${{ inputs.susfs_commit || '' }}"
 
     steps:        
       - name: "✨ Setup workspace (cleanup + dependensi)"
@@ -1173,10 +1167,6 @@ jobs:
           TMPD=$(mktemp -d)
           trap 'rm -rf "$TMPD"' EXIT
 
-          if [ -n "${SUSFS_COMMIT:-}" ] && ! [[ "$SUSFS_COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            die "susfs_commit tidak valid (harus 7-40 karakter hex): $SUSFS_COMMIT"
-          fi
-
           KSU_ROOT=$(git -C "$KSU_DIR" rev-parse --show-toplevel 2>/dev/null || true)
           [ -n "$KSU_ROOT" ] || KSU_ROOT="$(dirname "$KSU_DIR")"
 
@@ -1224,13 +1214,7 @@ jobs:
             echo "📦 Clone SUSFS4KSU ($SUSFS_BRANCH)"
             ok=0
             for i in 1 2 3; do
-              # Samakan versi dengan step "Inject SUSFS Integration": hormati susfs_commit bila diisi
-              if [ -n "${SUSFS_COMMIT:-}" ]; then
-                git clone -q -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$TMPD/susfs4ksu" \
-                  && git -C "$TMPD/susfs4ksu" checkout -q "$SUSFS_COMMIT" && ok=1
-              else
-                git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$TMPD/susfs4ksu" && ok=1
-              fi
+              git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$TMPD/susfs4ksu" && ok=1
               [ "$ok" = 1 ] && break
               echo "⚠️ Clone gagal ($i/3), mencoba lagi..."
               rm -rf "$TMPD/susfs4ksu"
@@ -1530,31 +1514,18 @@ jobs:
         if: ${{ matrix.ksu == 'ksu' && env.SUSFS_SUPPORT == 'true' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          SUSFS_COMMIT: ${{ env.SUSFS_COMMIT }}
           SUSFS_BRANCH: gki-android13-5.15
           SUSFS_URL: https://github.com/Codename-riho/Kernel_builder.git
         run: |
           # Tahap: (1) clone SUSFS4KSU  (2) patch kernel 50_add_susfs_*  (3) salin susfs.c/susfs.h/susfs_def.h
           #        (4) tulis CONFIG_KSU_SUSFS_*  (5) cek simbol hook SUSFS<->KSU (hanya peringatan)
-          if [ -n "${SUSFS_COMMIT:-}" ] && ! [[ "$SUSFS_COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            echo "::error::susfs_commit tidak valid (harus 7-40 karakter hex): $SUSFS_COMMIT"; exit 1
-          fi
           echo "📦 [1/5] Menyiapkan repositori SUSFS4KSU..."
           clone_susfs() {
             local i
             for i in 1 2 3; do
               rm -rf susfs4ksu
-              if [ -n "${SUSFS_COMMIT:-}" ]; then
-                echo "Menerapkan SUSFS4KSU pada commit spesifik: $SUSFS_COMMIT"
-                if git clone -q -b "$SUSFS_BRANCH" "$SUSFS_URL" susfs4ksu \
-                   && git -C susfs4ksu checkout -q "$SUSFS_COMMIT"; then
-                  return 0
-                fi
-              else
-                echo "Input commit kosong, mengambil versi terbaru (latest)..."
-                if git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_URL" susfs4ksu; then
-                  return 0
-                fi
+              if git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_URL" susfs4ksu; then
+                return 0
               fi
               echo "⚠️ Clone SUSFS4KSU gagal ($i/3)"
               sleep $((i * 5))
@@ -1591,9 +1562,7 @@ jobs:
             echo "::warning::SUSFS tidak cocok dengan kernel ${KVER} (${N_FAIL} hunk gagal)"
             echo "───────────────────────────────────────"
 
-            # Dry-run tidak mengubah file; yang perlu dibatalkan hanya fake patch.
-            restore_ns_fake
-            restore_mm_fake
+            # Dry-run tidak mengubah file, tidak ada yang perlu dibatalkan.
             rm -rf susfs4ksu
 
             if [ "${NEED_SUSFS_PATCH:-0}" = "1" ]; then
@@ -2827,7 +2796,6 @@ jobs:
           KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
           KSU_REF: ${{ inputs.ksu_ref }}
           SUSFS_SUPPORT: ${{ env.SUSFS_SUPPORT }}
-          SUSFS_COMMIT: ${{ inputs.susfs_commit }}
           DROIDSPACES_SUPPORT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}
           TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
           CUSTOM_CLANG_REPO: ${{ inputs.customClangRepo }}
@@ -2868,8 +2836,7 @@ jobs:
           if [ "$SUSFS_SUPPORT" = "false" ]; then
             SUSFS_TEXT="Disabled"
           else
-            SC=$(printf '%s' "${SUSFS_COMMIT:-latest}" | cut -c1-7 | esc)
-            SUSFS_TEXT="Enabled (GKI A13-5.15, ${SC})"
+            SUSFS_TEXT="Enabled (GKI A13-5.15, latest)"
           fi
           if [ "$DROIDSPACES_SUPPORT" = "false" ]; then 
             DROIDSPACES_TEXT="Disabled"; 

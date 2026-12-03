@@ -76,11 +76,6 @@ on:
         required: true
         type: boolean
         default: true
-      susfs_commit:
-        description: "Commit hash SUSFS4KSU (kosongkan untuk mengambil versi terbaru)"
-        required: false
-        type: string
-        default: "" 
       kernelSpoofVersion:
         description: "Spoof versi kernel di uname -r (format: X.Y atau X.Y.Z, kosong = nonaktif)"
         required: false
@@ -121,7 +116,6 @@ jobs:
       SUSFS_SUPPORT: "${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}"   # bawaan: aktif
       KSU_MANAGER: "${{ inputs.ksu_manager || 'BakaSU' }}"
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
-      SUSFS_COMMIT: "${{ inputs.susfs_commit || '' }}"
 
     steps:        
       - name: "✨ Setup workspace (cleanup + dependensi)"
@@ -1171,10 +1165,6 @@ jobs:
           TMPD=$(mktemp -d)
           trap 'rm -rf "$TMPD"' EXIT
 
-          if [ -n "${SUSFS_COMMIT:-}" ] && ! [[ "$SUSFS_COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            die "susfs_commit tidak valid (harus 7-40 karakter hex): $SUSFS_COMMIT"
-          fi
-
           KSU_ROOT=$(git -C "$KSU_DIR" rev-parse --show-toplevel 2>/dev/null || true)
           [ -n "$KSU_ROOT" ] || KSU_ROOT="$(dirname "$KSU_DIR")"
 
@@ -1222,13 +1212,7 @@ jobs:
             echo "📦 Clone SUSFS4KSU ($SUSFS_BRANCH)"
             ok=0
             for i in 1 2 3; do
-              # Samakan versi dengan step "Inject SUSFS Integration": hormati susfs_commit bila diisi
-              if [ -n "${SUSFS_COMMIT:-}" ]; then
-                git clone -q -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$TMPD/susfs4ksu" \
-                  && git -C "$TMPD/susfs4ksu" checkout -q "$SUSFS_COMMIT" && ok=1
-              else
-                git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$TMPD/susfs4ksu" && ok=1
-              fi
+              git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$TMPD/susfs4ksu" && ok=1
               [ "$ok" = 1 ] && break
               echo "⚠️ Clone gagal ($i/3), mencoba lagi..."
               rm -rf "$TMPD/susfs4ksu"
@@ -1528,31 +1512,18 @@ jobs:
         if: ${{ matrix.ksu == 'ksu' && env.SUSFS_SUPPORT == 'true' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          SUSFS_COMMIT: ${{ env.SUSFS_COMMIT }}
           SUSFS_BRANCH: gki-android13-5.15
           SUSFS_URL: https://github.com/Codename-riho/Kernel_builder.git
         run: |
           # Tahap: (1) clone SUSFS4KSU  (2) patch kernel 50_add_susfs_*  (3) salin susfs.c/susfs.h/susfs_def.h
           #        (4) tulis CONFIG_KSU_SUSFS_*  (5) cek simbol hook SUSFS<->KSU (hanya peringatan)
-          if [ -n "${SUSFS_COMMIT:-}" ] && ! [[ "$SUSFS_COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            echo "::error::susfs_commit tidak valid (harus 7-40 karakter hex): $SUSFS_COMMIT"; exit 1
-          fi
           echo "📦 [1/5] Menyiapkan repositori SUSFS4KSU..."
           clone_susfs() {
             local i
             for i in 1 2 3; do
               rm -rf susfs4ksu
-              if [ -n "${SUSFS_COMMIT:-}" ]; then
-                echo "Menerapkan SUSFS4KSU pada commit spesifik: $SUSFS_COMMIT"
-                if git clone -q -b "$SUSFS_BRANCH" "$SUSFS_URL" susfs4ksu \
-                   && git -C susfs4ksu checkout -q "$SUSFS_COMMIT"; then
-                  return 0
-                fi
-              else
-                echo "Input commit kosong, mengambil versi terbaru (latest)..."
-                if git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_URL" susfs4ksu; then
-                  return 0
-                fi
+              if git clone -q --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_URL" susfs4ksu; then
+                return 0
               fi
               echo "⚠️ Clone SUSFS4KSU gagal ($i/3)"
               sleep $((i * 5))
@@ -1564,66 +1535,6 @@ jobs:
           echo "SUSFS4KSU @ $SUSFS_HEAD"
 
           SUSFS_KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
-
-          # Apakah patch SUSFS memuat baris konteks tertentu UNTUK FILE TERTENTU?
-          # (grep ke seluruh patch salah: mm/memory.c juga memuat
-          #  ' #include <trace/hooks/mm.h>' sebagai konteks, sehingga fake patch
-          #  task_mmu.c selalu dilewati dan hunk #1 gagal.)
-          patch_has_context() {   # patch_has_context <patch> <file> <baris>
-            awk -v file="a/$2" -v line=" $3" '
-              /^diff --git / { infile = ($3 == file) }
-              infile && $0 == line { found = 1 }
-              END { exit(found ? 0 : 1) }' "$1"
-          }
-
-          # Lepas sementara include vendor-hook agar konteks hunk SUSFS cocok;
-          # dikembalikan lagi sesudah patch (atau bila SUSFS dibatalkan).
-          restore_ns_fake() {
-            [ "${NS_FAKE_PATCHED:-0}" = "1" ] || return 0
-            grep -q 'trace/hooks/blk.h' fs/namespace.c && return 0
-            if grep -q '^#include "internal.h"$' fs/namespace.c; then
-              sed -i '/^#include "internal.h"$/a #include <trace/hooks/blk.h>' fs/namespace.c
-              echo "✔ Include blk.h dikembalikan"
-            else
-              echo "::warning::Anchor #include \"internal.h\" tidak ditemukan; include blk.h tidak bisa dikembalikan, periksa fs/namespace.c"
-            fi
-            NS_FAKE_PATCHED=0
-          }
-          restore_mm_fake() {
-            [ "${MM_FAKE_PATCHED:-0}" = "1" ] || return 0
-            grep -q 'trace/hooks/mm.h' fs/proc/task_mmu.c && return 0
-            if grep -q '^#include <linux/pkeys.h>$' fs/proc/task_mmu.c; then
-              sed -i '/^#include <linux\/pkeys.h>$/a #include <trace/hooks/mm.h>' fs/proc/task_mmu.c
-              echo "✔ Include mm.h dikembalikan"
-            else
-              echo "::warning::Anchor #include <linux/pkeys.h> tidak ditemukan; include mm.h tidak bisa dikembalikan, periksa fs/proc/task_mmu.c"
-            fi
-            MM_FAKE_PATCHED=0
-          }
-
-          echo "👾 Fake patch namespace.c (bila perlu)"
-          NS_FAKE_PATCHED=0
-          if patch_has_context "$SUSFS_KERNEL_PATCH" fs/namespace.c '#include <trace/hooks/blk.h>'; then
-            echo "ℹ️ namespace.c: patch SUSFS sudah memuat blk.h sebagai konteks, fake patch tidak perlu"
-          elif grep -q '^#include <trace/hooks/blk.h>$' fs/namespace.c; then
-            sed -i '/^#include <trace\/hooks\/blk.h>$/d' fs/namespace.c
-            NS_FAKE_PATCHED=1
-            echo "✔ namespace.c: include blk.h dilepas sementara"
-          else
-            echo "ℹ️ namespace.c: blk.h tidak ada di source, fake patch tidak perlu"
-          fi
-
-          echo "👾 Fake patch task_mmu.c (bila perlu)"
-          MM_FAKE_PATCHED=0
-          if patch_has_context "$SUSFS_KERNEL_PATCH" fs/proc/task_mmu.c '#include <trace/hooks/mm.h>'; then
-            echo "ℹ️ task_mmu.c: patch SUSFS sudah memuat mm.h sebagai konteks, fake patch tidak perlu"
-          elif grep -q '^#include <trace/hooks/mm.h>$' fs/proc/task_mmu.c; then
-            sed -i '/^#include <trace\/hooks\/mm.h>$/d' fs/proc/task_mmu.c
-            MM_FAKE_PATCHED=1
-            echo "✔ task_mmu.c: include mm.h dilepas sementara"
-          else
-            echo "ℹ️ task_mmu.c: mm.h tidak ada di source, fake patch tidak perlu"
-          fi
 
           KVER=$(awk '/^(VERSION|PATCHLEVEL|SUBLEVEL) =/{print $3}' Makefile | head -3 | paste -sd.)
           echo "🧪 Dry-run SUSFS kernel patch terhadap kernel ${KVER}..."
@@ -1649,9 +1560,7 @@ jobs:
             echo "::warning::SUSFS tidak cocok dengan kernel ${KVER} (${N_FAIL} hunk gagal)"
             echo "───────────────────────────────────────"
 
-            # Dry-run tidak mengubah file; yang perlu dibatalkan hanya fake patch.
-            restore_ns_fake
-            restore_mm_fake
+            # Dry-run tidak mengubah file, tidak ada yang perlu dibatalkan.
             rm -rf susfs4ksu
 
             if [ "${NEED_SUSFS_PATCH:-0}" = "1" ]; then
@@ -1764,12 +1673,6 @@ jobs:
           CONFIG_KSU_SUSFS_SUS_MAP=y
           CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
           EOF
-
-          echo "↩️ Mengembalikan fake patch namespace.c (bila ada)"
-          restore_ns_fake
-
-          echo "↩️ Mengembalikan fake patch task_mmu.c (bila ada)"
-          restore_mm_fake
 
           echo "✅ Konfigurasi SUSFS ditambahkan"
           echo "🎉 Integrasi SUSFS selesai (hmm SUS ඞ )"
@@ -2939,7 +2842,6 @@ jobs:
           KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
           KSU_REF: ${{ inputs.ksu_ref }}
           SUSFS_SUPPORT: ${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}
-          SUSFS_COMMIT: ${{ inputs.susfs_commit }}
           DROIDSPACES_SUPPORT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}
           TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
           CUSTOM_CLANG_REPO: ${{ inputs.customClangRepo }}
@@ -2980,8 +2882,7 @@ jobs:
           if [ "$SUSFS_SUPPORT" = "false" ]; then
             SUSFS_TEXT="Disabled"
           else
-            SC=$(printf '%s' "${SUSFS_COMMIT:-latest}" | cut -c1-7 | esc)
-            SUSFS_TEXT="Enabled (GKI A13-5.15, ${SC})"
+            SUSFS_TEXT="Enabled (GKI A13-5.15, latest)"
           fi
           if [ "$DROIDSPACES_SUPPORT" = "false" ]; then 
             DROIDSPACES_TEXT="Disabled"; 
