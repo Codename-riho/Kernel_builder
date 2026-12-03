@@ -1627,22 +1627,6 @@ jobs:
             echo "⚠️ susfs_def.h tidak ada di susfs4ksu (versi SUSFS berubah?)"
           fi
 
-          # Tandai 2 fungsi helper agar tidak dianggap "unused"
-          sed -i -E \
-            -e 's/^static struct cred \*susfs_switch_to_ksu_domain\(void\)/static __maybe_unused struct cred *susfs_switch_to_ksu_domain(void)/' \
-            -e 's/^static void susfs_restore_creds\(/static __maybe_unused void susfs_restore_creds(/' \
-            fs/susfs.c
-          # Hanya fungsi yang memang ada sebagai "static" yang wajib ditandai
-          for fn in susfs_switch_to_ksu_domain susfs_restore_creds; do
-            if grep -qE "^static[^;(]*[[:space:]*]${fn}\(" fs/susfs.c; then
-              grep -qE "^static __maybe_unused[^;(]*[[:space:]*]${fn}\(" fs/susfs.c \
-                || { echo "::error::Gagal menandai ${fn} sebagai __maybe_unused di fs/susfs.c"; exit 1; }
-              echo "✅ ${fn}: ditandai __maybe_unused"
-            else
-              echo "ℹ️ ${fn}: bukan fungsi static di susfs.c (versi SUSFS berubah?), dilewati"
-            fi
-          done
-
           echo "🔍 Verifikasi berkas SUSFS..."
           for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
             if [ -f "$f" ]; then echo "✔ Ada: $f"; else echo "❌ Hilang: $f"; fi
