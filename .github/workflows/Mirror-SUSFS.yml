@@ -5,6 +5,10 @@ on:
   schedule:
     - cron: "0 15 * * 6" 
 
+concurrency:
+  group: susfs-mirror-gki-android13-5.15
+  cancel-in-progress: false
+
 jobs:
   mirror-susfs:
     runs-on: ubuntu-26.04
@@ -23,7 +27,15 @@ jobs:
         run: |
           echo "Menyiapkan autentikasi push..."
           git remote add github "https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          
-          echo "Melakukan force-push ke GitHub..."
-          git push -f github gki-android13-5.15
+
+          TARGET_REF="refs/heads/gki-android13-5.15"
+          EXPECTED=$(git ls-remote github "$TARGET_REF" | cut -f1)
+          echo "Target: $TARGET_REF"
+          if [ -n "$EXPECTED" ]; then
+            echo "Target saat dibaca: ${EXPECTED:0:12}"
+          else
+            echo "Target belum ada; workflow akan membuat branch mirror."
+          fi
+          echo "Memperbarui mirror hanya jika target belum berubah sejak pemeriksaan..."
+          git push --force-with-lease="$TARGET_REF:$EXPECTED" github "gki-android13-5.15:$TARGET_REF"
           

@@ -36,6 +36,11 @@ on:
           - "abort"
           - "ours"
           - "theirs"
+      confirm_destructive_sync:
+        description: "Wajib aktif untuk mode mirror/fresh karena riwayat branch target akan diganti"
+        required: true
+        type: boolean
+        default: false
   # Aktifkan bila ingin sinkron otomatis (memakai nilai default di atas):
   # schedule:
   #   - cron: "0 19 * * 5"
@@ -55,6 +60,7 @@ jobs:
       TARGET_BRANCH: ${{ inputs.target_branch || 'android13-5.15-lts' }}
       SYNC_MODE: ${{ inputs.sync_mode || 'merge' }}
       CONFLICT_STRATEGY: ${{ inputs.conflict_strategy || 'abort' }}
+      CONFIRM_DESTRUCTIVE_SYNC: ${{ inputs.confirm_destructive_sync || false }}
       PUSH_TOKEN: ${{ github.token }}
     steps:
       - name: "🧹 Bebaskan ruang disk (untuk kernel besar)"
@@ -87,6 +93,14 @@ jobs:
 
           git check-ref-format --branch "$SOURCE_BRANCH" >/dev/null || die "Nama branch upstream tidak valid: $SOURCE_BRANCH"
           git check-ref-format --branch "$TARGET_BRANCH" >/dev/null || die "Nama branch target tidak valid: $TARGET_BRANCH"
+
+          case "$SYNC_MODE" in
+            mirror|fresh)
+              [ "$CONFIRM_DESTRUCTIVE_SYNC" = "true" ] \
+                || die "Mode '$SYNC_MODE' mengganti riwayat branch target. Aktifkan confirm_destructive_sync setelah memastikan branch tujuan."
+              echo "::notice::Mode '$SYNC_MODE' akan mengganti branch '$TARGET_BRANCH' dengan source '$SOURCE_BRANCH'."
+              ;;
+          esac
 
           # owner/repo -> URL GitHub bertoken; path absolut dipakai apa adanya
           case "$TARGET_REPO" in

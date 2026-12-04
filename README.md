@@ -35,12 +35,20 @@ Workflows live in [`.github/workflows`](.github/workflows):
 
 | Workflow | Purpose |
 | --- | --- |
-| `Build Cryo.yml` | Main kernel build: GKI / CLO × KSU / No-KSU matrix |
-| `Analyze susfs.yml` | Compare pinned vs latest SUSFS commits for GKI / CLO |
-| `Mirror-SUSFS.yml` | Scheduled mirror sync of susfs4ksu into this repo |
-| `Upstream_kernel_source.yml` | Sync upstream kernel source (merge / mirror / fresh) |
+| `Build Cryo.yml` | Main GKI / CLO build matrix with KSU / No-KSU variants |
+| `Build Cryo GKICA.yml` | GKICA build with KSU / No-KSU variants |
+| `Build Cryo Gemink.yml` | Gemink GKICA build, including optional Reflex + Vorpal governors |
+| `Mirror-SUSFS.yml` | Scheduled and manual SUSFS mirror sync (force-updates the mirror branch) |
+| `Upstream_kernel_source.yml` | Manually sync kernel source using merge, mirror, or fresh mode |
+| `backup source.yml` | Manually mirror the GKICA branch to GitLab |
 
 > Workflow file names can change over time. The **Actions** tab always shows the current list.
+
+The **mirror** and **fresh** modes in `Upstream_kernel_source.yml` replace the target branch history. They require the explicit `confirm_destructive_sync` input. The SUSFS mirror updates its dedicated `gki-android13-5.15` branch with a lease, so it stops if that branch changes during a run.
+
+## 🩹 Patch index
+
+The patch inventory, upstream references, build usage, and maintenance notes are in [`.github/Patches/README.md`](.github/Patches/README.md).
 
 ## 🧩 Multi-manager support (KernelSU-Next)
 

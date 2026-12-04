@@ -1,0 +1,27 @@
+name: Set up kernel build swap
+description: Configure swap space and the runner swappiness for a kernel build.
+
+inputs:
+  swap-size-gb:
+    description: Swap size in GiB.
+    required: false
+    default: "32"
+  swappiness:
+    description: Linux vm.swappiness value.
+    required: false
+    default: "90"
+
+runs:
+  using: composite
+  steps:
+    - name: Create swap space
+      uses: pierotofy/set-swap-space@master
+      with:
+        swap-size-gb: ${{ inputs.swap-size-gb }}
+    - name: Tune swap
+      shell: bash
+      env:
+        SWAPPINESS: ${{ inputs.swappiness }}
+      run: |
+        echo "vm.swappiness=$SWAPPINESS" | sudo tee -a /etc/sysctl.conf
+        sudo sysctl -p

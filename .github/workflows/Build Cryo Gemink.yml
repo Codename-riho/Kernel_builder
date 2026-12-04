@@ -118,6 +118,11 @@ jobs:
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
 
     steps:        
+      - name: Checkout workflow and local actions
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/setup-swap
+
       - name: "✨ Setup workspace (cleanup + dependensi)"
         run: |
           set -euo pipefail
@@ -169,15 +174,8 @@ jobs:
           echo "📦 Paket baru: $(( PKG1 - PKG0 )) | penyimpanan terpakai: $(human "$USED")"
           echo "💾 Disk sesudah setup: $(df -h / | awk 'NR==2{print $4" bebas dari "$2" ("$5" terpakai)"}')"
           
-      - name: 🚧 Setup SWAP 32GB
-        uses: pierotofy/set-swap-space@master
-        with:
-            swap-size-gb: 32
-
-      - name: 🔥 Tune Swap
-        run: |
-            echo "vm.swappiness=90" | sudo tee -a /etc/sysctl.conf
-            sudo sysctl -p
+      - name: Configure build swap
+        uses: ./.github/actions/setup-swap
         
       - name: "🎭 Clone kernel source"
         working-directory: ./${{ env.KERNEL_LOC_DIR }}
