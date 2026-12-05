@@ -1657,6 +1657,7 @@ jobs:
           echo "SUSFS4KSU @ $SUSFS_HEAD"
 
           SUSFS_KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
+          echo " 🔧 Fix Susfs Patch Failed on stat.c "
           # Adaptasi hunk fs/stat.c: kernel 5.15.y baru sudah punya 'if (error) goto out_path;'
           # setelah vfs_getattr() di vfs_statx(); konteks patch SUSFS lama belum memilikinya
           if awk '/^static int vfs_statx\(/{f=1} f&&/vfs_getattr\(&path, stat, request_mask, flags\);/{getline n; if (n ~ /^\tif \(error\)/) ok=1; exit} END{exit !ok}' fs/stat.c; then
