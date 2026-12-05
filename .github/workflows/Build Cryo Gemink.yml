@@ -119,7 +119,7 @@ jobs:
 
     steps:        
       - name: Checkout workflow and local actions
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           sparse-checkout: .github/actions/setup-swap
 
@@ -174,7 +174,7 @@ jobs:
           echo "📦 Paket baru: $(( PKG1 - PKG0 )) | penyimpanan terpakai: $(human "$USED")"
           echo "💾 Disk sesudah setup: $(df -h / | awk 'NR==2{print $4" bebas dari "$2" ("$5" terpakai)"}')"
           
-      - name: Configure build swap
+      - name: 🔥 Let the swap Cooking
         uses: ./.github/actions/setup-swap
         
       - name: "🎭 Clone kernel source"
