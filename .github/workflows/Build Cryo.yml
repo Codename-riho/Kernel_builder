@@ -1533,6 +1533,35 @@ jobs:
           echo "SUSFS4KSU @ $SUSFS_HEAD"
 
           SUSFS_KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
+          # Adaptasi hunk fs/stat.c: kernel 5.15.y baru sudah punya 'if (error) goto out_path;'
+          # setelah vfs_getattr() di vfs_statx(), konteks patch SUSFS lama belum memilikinya
+          python3 - "$SUSFS_KERNEL_PATCH" <<'PYEOF'
+          import re, sys
+          pf = sys.argv[1]
+          src = open("fs/stat.c", encoding="utf-8").read()
+          m = re.search(r"static int vfs_statx\(.*?\n}\n", src, re.S)
+          if not m or not re.search(r"vfs_getattr\(&path, stat, request_mask, flags\);\n\tif \(error\)\n\t\tgoto out_path;", m.group(0)):
+              print("ℹ️ fs/stat.c: tidak perlu adaptasi SUSFS"); sys.exit(0)
+          L = open(pf, encoding="utf-8").read().split("\n")
+          s = next((i for i, l in enumerate(L) if l.startswith("diff --git a/fs/stat.c ")), None)
+          if s is None: sys.exit(0)
+          e = next((i for i in range(s + 1, len(L)) if L[i].startswith("diff --git ")), len(L))
+          T = " \terror = vfs_getattr(&path, stat, request_mask, flags);"
+          for i in range(s, e):
+              if not L[i].startswith("@@"): continue
+              j = next((k for k in range(i + 1, e) if L[k].startswith("@@")), e)
+              b = L[i + 1:j]
+              if T in b:
+                  k = b.index(T)
+                  if k + 1 < len(b) and b[k + 1].startswith("+"):
+                      b[k + 1:k + 1] = [" \tif (error)", " \t\tgoto out_path;"]
+                      a, c, d, f, t = re.match(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@(.*)", L[i]).groups()
+                      L[i] = f"@@ -{a},{int(c)+2} +{d},{int(f)+2} @@{t}"
+                      L[i + 1:j] = b
+                      open(pf, "w", encoding="utf-8").write("\n".join(L))
+                      print("🩹 fs/stat.c: hunk vfs_statx diadaptasi untuk kernel ini"); sys.exit(0)
+          print("ℹ️ fs/stat.c: hunk vfs_statx sudah sesuai / tidak ditemukan")
+          PYEOF
 
           KVER=$(awk '/^(VERSION|PATCHLEVEL|SUBLEVEL) =/{print $3}' Makefile | head -3 | paste -sd.)
           echo "🧪 Dry-run SUSFS kernel patch terhadap kernel ${KVER}..."
