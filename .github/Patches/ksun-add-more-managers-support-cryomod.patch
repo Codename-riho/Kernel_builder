@@ -39,8 +39,10 @@ to be crowned at a time.
 - Kbuild: extended signature list, KSU_NEXT_MANAGER_EXTRA appends more
   signatures to the list, KSU_MANAGER_TRACE=1 enables the candidate log,
   do not pin KSU_MANAGER_PACKAGE
+- selinux_hide.c: the "ADB root recognized" warning some detectors raise is a false positive on ROMs that compile their own adbroot sepolicy type (it is not a KSU/root-manager type); hide it the same way injected ksu/magisk types are already hidden, only while selinux_hide is enabled
 ---
  kernel/Kbuild                     |  34 +++-
+ kernel/feature/selinux_hide.c     |  22 ++-
  kernel/manager/apk_sign.c         | 183 ++++++++++++++++----
  kernel/manager/manager_identity.h | 166 ++++++++++++++++--
  kernel/manager/throne_tracker.c   | 279 +++++++++++++++++++++++++++++-
@@ -48,7 +50,7 @@ to be crowned at a time.
  kernel/policy/allowlist.c         |   2 +-
  kernel/supercall/dispatch.c       |   5 +-
  kernel/supercall/supercall.c      |   6 +-
- 8 files changed, 630 insertions(+), 59 deletions(-)
+ 9 files changed, 650 insertions(+), 61 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
 index cf96240..6953dd6 100644
@@ -983,7 +985,47 @@ index b759f69..1232abe 100644
 +        if (ksu_manager_request(cmd)) {
              if (copy_to_user(arg, &reply, sizeof(reply)))
                  return -EFAULT;
-         }
+         }diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index 9d4dd6f..e0c3ec1 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -969,6 +969,24 @@ out_unlock:
+     return rc;
+ }
+ 
++// Types that are genuinely compiled into the ROM's own sepolicy (so they are
++// not absent from backup_pol like the injected ksu/magisk/etc types above),
++// but should still be reported as unknown to apps querying attr/current.
++static const char *const ksu_selinux_hide_denylisted_types[] = {
++    "adbroot",
++};
++
++static bool ksu_selinux_hide_is_denylisted_type(const char *type_name)
++{
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(ksu_selinux_hide_denylisted_types); i++) {
++        if (!strcmp(type_name, ksu_selinux_hide_denylisted_types[i]))
++            return true;
++    }
++    return false;
++}
++
+ /*
+  * Caveat:  Mutates scontext.
+  */
+@@ -1026,9 +1044,9 @@ static int backup_string_to_context_struct(struct policydb *pol, struct policydb
+     oldc = *p;
+     *p++ = 0;
+ 
+-    // ksu types fail like unknown types
++    // ksu types fail like unknown types; so do a few real ROM types we choose to hide
+     typdatum = symtab_search(&pol->p_types, scontextp);
+-    if (!typdatum || typdatum->attribute)
++    if (!typdatum || typdatum->attribute || ksu_selinux_hide_is_denylisted_type(scontextp))
+         goto out;
+ 
+     type_is_original = ksu_type_is_original(live_pol, policy_generation, typdatum->value);
 -- 
 2.43.0
 
