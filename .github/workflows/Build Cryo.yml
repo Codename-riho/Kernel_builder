@@ -2282,40 +2282,29 @@ jobs:
           [ -f "$F" ] || { echo "::error::$F tidak ditemukan"; exit 1; }
 
           # $1 = BY|HOST, $2 = nilai yang diinginkan
-                    BY_VAL="Dyatz-Snezhnaya"
-          HOST_VAL="GitHub-Ubuntu"
-          F=scripts/mkcompile_h
-
           set_identity() {
-            local key="LINUX_COMPILE_$1"
-            local val="$2"
-
-            # tolak karakter yang merusak string shell di mkcompile_h
-            case "$val" in
-              *[\"\$\`]*|*$'\n'*) echo "::error::${key}: nilai berisi karakter terlarang"; exit 1 ;;
-            esac
+            local key="LINUX_COMPILE_$1" val="$2"
+            local want="^[[:space:]]*${key}=\"${val}\"\$"
 
             grep -qE "^[[:space:]]*${key}=" "$F" \
               || { echo "::error::${key} tidak ada di $F"; exit 1; }
 
-            # escape \ / & agar aman di bagian pengganti sed
-            local esc
-            esc=$(printf '%s' "$val" | sed -e 's/[\\/&]/\\&/g')
+            if grep -qE "$want" "$F"; then
+              echo "⏭️ ${key} sudah \"${val}\", dilewati"
+              return 0
+            fi
 
-            sed -i -E "s/^([[:space:]]*)${key}=.*/\1${key}=\"${esc}\"/" "$F"
-
-            # cek sebagai teks biasa (-F), bukan regex
-            grep -qF "${key}=\"${val}\"" "$F" \
+            sed -i -E "s/^([[:space:]]*)${key}=.*/\1${key}=\"${val}\"/" "$F"
+            grep -qE "$want" "$F" \
               || { echo "::error::Gagal mengubah ${key}"; exit 1; }
-
             echo "✅ ${key} diubah ke \"${val}\""
           }
 
-          set_identity BY "$BY_VAL"
+          set_identity BY   "$BY_VAL"
           set_identity HOST "$HOST_VAL"
 
           # Bukti hasil akhir
-          grep -nE "LINUX_COMPILE_(BY|HOST)" "$F
+          grep -nE "LINUX_COMPILE_(BY|HOST)" "$F"
 
       - name: 🌡️ Patch thermal bind clamp
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
