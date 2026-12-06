@@ -472,6 +472,7 @@ jobs:
             
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
+            -e CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE \
             -e CONFIG_KALLSYMS \
             -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
@@ -2364,7 +2365,7 @@ jobs:
           }
           EOF
           rustc --edition 2021 -C opt-level=0 -C debuginfo=0 "$T/p.rs" -o "$T/p"
-          "$T/p""
+          "$T/p"
 
       - name: "🛡️ Guard VINTF"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
