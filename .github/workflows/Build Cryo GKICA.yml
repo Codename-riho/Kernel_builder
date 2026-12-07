@@ -1546,7 +1546,7 @@ jobs:
           fi
           STAT_FIX_DIR="$(mktemp -d)"
           curl -fsSL --retry 3 -o "$STAT_FIX_DIR/susfs_stat_fix.rs" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/patch/susfs_stat_fix.rs" \
+            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/susfs_stat_fix.rs" \
             || { echo "::error::Gagal mengunduh susfs_stat_fix.rs"; exit 1; }
           rustc --edition 2021 -C opt-level=0 -C debuginfo=0 "$STAT_FIX_DIR/susfs_stat_fix.rs" -o "$STAT_FIX_DIR/susfs_stat_fix" \
             || { echo "::error::Gagal mengompilasi patcher Rust stat.c"; exit 1; }
