@@ -1657,21 +1657,25 @@ jobs:
           echo "SUSFS4KSU @ $SUSFS_HEAD"
 
           SUSFS_KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
-          echo " 🔧 Fix Susfs Patch Failed on stat.c "
+          echo "🔧 Fix Susfs Patch Failed on stat.c "
           # Adaptasi hunk fs/stat.c: kernel 5.15.y baru sudah punya 'if (error) goto out_path;'
-          # setelah vfs_getattr() di vfs_statx(); konteks patch SUSFS lama belum memilikinya
-          if awk '/^static int vfs_statx\(/{f=1} f&&/vfs_getattr\(&path, stat, request_mask, flags\);/{getline n; if (n ~ /^\tif \(error\)/) ok=1; exit} END{exit !ok}' fs/stat.c; then
-            STAT_SUM=$(cksum < "$SUSFS_KERNEL_PATCH")
-            perl -0pi -e 's{(\@\@ -\d+,)(\d+)( \+\d+,)(\d+)( \@\@ static int vfs_statx\([^\n]*\n(?:(?!\@\@|diff --git)[^\n]*\n)*? \terror = vfs_getattr\(&path, stat, request_mask, flags\);\n)(?=\+)}{$1.($2+2).$3.($4+2).$5." \tif (error)\n \t\tgoto out_path;\n"}e' "$SUSFS_KERNEL_PATCH"
-            if [ "$STAT_SUM" != "$(cksum < "$SUSFS_KERNEL_PATCH")" ]; then
-              echo "🩹 fs/stat.c: hunk vfs_statx diadaptasi untuk kernel ini"
-            else
-              echo "ℹ️ fs/stat.c: hunk vfs_statx sudah sesuai"
-            fi
-          else
-            echo "ℹ️ fs/stat.c: tidak perlu adaptasi SUSFS"
+          # setelah vfs_getattr() di vfs_statx(); konteks patch SUSFS lama belum memilikinya.
+          # Patcher Rust (.github/patch/susfs_stat_fix.rs) diunduh dan dikompilasi saat build
+          if ! command -v rustc >/dev/null 2>&1; then
+            echo "ℹ️ rustc belum ada, memasang..."
+            sudo apt-get install -y -qq rustc >/dev/null \
+              || { echo "::error::rustc tidak tersedia di runner"; exit 1; }
           fi
-
+          STAT_FIX_DIR="$(mktemp -d)"
+          curl -fsSL --retry 3 -o "$STAT_FIX_DIR/susfs_stat_fix.rs" \
+            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/susfs_stat_fix.rs" \
+            || { echo "::error::Gagal mengunduh susfs_stat_fix.rs"; exit 1; }
+          rustc --edition 2021 -C opt-level=0 -C debuginfo=0 "$STAT_FIX_DIR/susfs_stat_fix.rs" -o "$STAT_FIX_DIR/susfs_stat_fix" \
+            || { echo "::error::Gagal mengompilasi patcher Rust stat.c"; exit 1; }
+          "$STAT_FIX_DIR/susfs_stat_fix" "$SUSFS_KERNEL_PATCH" fs/stat.c \
+            || { echo "::error::Patcher stat.c gagal"; exit 1; }
+          rm -rf "$STAT_FIX_DIR"
+          
           KVER=$(awk '/^(VERSION|PATCHLEVEL|SUBLEVEL) =/{print $3}' Makefile | head -3 | paste -sd.)
           echo "🧪 Dry-run SUSFS kernel patch terhadap kernel ${KVER}..."
 
