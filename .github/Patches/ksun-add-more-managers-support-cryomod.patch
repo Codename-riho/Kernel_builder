@@ -39,10 +39,8 @@ to be crowned at a time.
 - Kbuild: extended signature list, KSU_NEXT_MANAGER_EXTRA appends more
   signatures to the list, KSU_MANAGER_TRACE=1 enables the candidate log,
   do not pin KSU_MANAGER_PACKAGE
-- selinux_hide.c: the "ADB root recognized" warning some detectors raise is a false positive on ROMs that compile their own adbroot sepolicy type (it is not a KSU/root-manager type); hide it the same way injected ksu/magisk types are already hidden, only while selinux_hide is enabled. This covers both the /proc/*/attr/current setprocattr path (backup_string_to_context_struct) and the raw /sys/fs/selinux/context and /sys/fs/selinux/access nodes (my_write_context/my_write_access), which call straight into the unwrapped backup_sepolicy lookup and would otherwise still let adbroot through
 ---
  kernel/Kbuild                     |  34 +++-
- kernel/feature/selinux_hide.c     |  79 ++++++++-
  kernel/manager/apk_sign.c         | 183 ++++++++++++++++----
  kernel/manager/manager_identity.h | 166 ++++++++++++++++--
  kernel/manager/throne_tracker.c   | 279 +++++++++++++++++++++++++++++-
@@ -50,7 +48,7 @@ to be crowned at a time.
  kernel/policy/allowlist.c         |   2 +-
  kernel/supercall/dispatch.c       |   5 +-
  kernel/supercall/supercall.c      |   6 +-
- 9 files changed, 707 insertions(+), 61 deletions(-)
+ 8 files changed, 630 insertions(+), 59 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
 index cf96240..6953dd6 100644
@@ -985,118 +983,7 @@ index b759f69..1232abe 100644
 +        if (ksu_manager_request(cmd)) {
              if (copy_to_user(arg, &reply, sizeof(reply)))
                  return -EFAULT;
-         }diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 9732237..aa10995 100644
---- a/kernel/feature/selinux_hide.c
-+++ b/kernel/feature/selinux_hide.c
-@@ -53,6 +53,63 @@ bool ksu_selinux_hide_enabled __read_mostly = false;
- bool ksu_selinux_hide_running __read_mostly = false;
- static bool ksu_selinux_hide_keep_backup __read_mostly = false;
- 
-+// Types that are genuinely compiled into the ROM's own sepolicy (so they are
-+// not absent from backup_pol like the injected ksu/magisk/etc types above),
-+// but should still be reported as unknown to apps probing type validity.
-+// Shared by every entry point that answers a context/type query against
-+// backup_pol: the attr/current setprocattr path (backup_string_to_context_struct,
-+// below) AND the raw /sys/fs/selinux/context and /sys/fs/selinux/access nodes
-+// (my_write_context/my_write_access), which call straight into the unwrapped
-+// security_context_to_sid_with_policy() and so bypass that function entirely.
-+static const char *const ksu_selinux_hide_denylisted_types[] = {
-+    "adbroot",
-+};
-+
-+static bool ksu_selinux_hide_is_denylisted_type(const char *type_name)
-+{
-+    int i;
-+
-+    for (i = 0; i < ARRAY_SIZE(ksu_selinux_hide_denylisted_types); i++) {
-+        if (!strcmp(type_name, ksu_selinux_hide_denylisted_types[i]))
-+            return true;
-+    }
-+    return false;
-+}
-+
-+// scontext/len as handed to the raw selinuxfs nodes: not guaranteed NUL
-+// terminated, "user:role:type[:sensitivity[:categories]]". Extracts just the
-+// type field (bounded by len) and checks it against the denylist above.
-+static bool ksu_selinux_hide_raw_context_is_denylisted(const char *scontext, size_t len)
-+{
-+    const char *p = scontext;
-+    const char *end = scontext + len;
-+    int field = 0;
-+
-+    while (p < end) {
-+        const char *type_start;
-+        const char *q = p;
-+
-+        while (q < end && *q != ':')
-+            q++;
-+        if (field == 2) {
-+            type_start = p;
-+            size_t type_len = q - type_start;
-+            char type_buf[64];
-+
-+            if (type_len == 0 || type_len >= sizeof(type_buf))
-+                return false;
-+            memcpy(type_buf, type_start, type_len);
-+            type_buf[type_len] = '\0';
-+            return ksu_selinux_hide_is_denylisted_type(type_buf);
-+        }
-+        if (q >= end)
-+            break;
-+        p = q + 1;
-+        field++;
-+    }
-+    return false;
-+}
-+
- #ifdef CONFIG_KSU_SUSFS
- #define SUSFS_EXPORT
- #else
-@@ -157,6 +214,15 @@ ssize_t my_write_context(struct file *file, char *buf, size_t size)
-         ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
-     if (length)
-         goto out;
-+
-+    // Reject denylisted ROM-native types (e.g. adbroot) the same way an
-+    // unknown/ksu-injected type would fail below, before we ever touch the
-+    // unwrapped backup_sepolicy lookup that has no such per-type logic.
-+    if (ksu_selinux_hide_raw_context_is_denylisted(buf, size)) {
-+        length = -EINVAL;
-+        goto out;
-+    }
-+
-     length = __security_context_to_sid_with_policy(backup_sepolicy, buf, size, &sid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
-     if (length) {
-         goto out;
-@@ -216,6 +282,15 @@ ssize_t my_write_access(struct file *file, char *buf, size_t size)
-     sconlen = strlen(scon);
-     tconlen = strlen(tcon);
- 
-+    // Same denylist gate as my_write_context(): neither side of the access
-+    // check should be allowed to resolve a denylisted ROM-native type via
-+    // the unwrapped backup_sepolicy lookup below.
-+    if (ksu_selinux_hide_raw_context_is_denylisted(scon, sconlen) ||
-+        ksu_selinux_hide_raw_context_is_denylisted(tcon, tconlen)) {
-+        length = -EINVAL;
-+        goto out;
-+    }
-+
-     length =
-         __security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
-     if (length) {
-@@ -1360,9 +1435,9 @@ static int backup_string_to_context_struct(struct policydb *pol, struct policydb
-     oldc = *p;
-     *p++ = 0;
- 
--    // ksu types fail like unknown types
-+    // ksu types fail like unknown types; so do a few real ROM types we choose to hide
-     typdatum = symtab_search(&pol->p_types, scontextp);
--    if (!typdatum || typdatum->attribute)
-+    if (!typdatum || typdatum->attribute || ksu_selinux_hide_is_denylisted_type(scontextp))
-         goto out;
- 
-     type_is_original = ksu_type_is_original(live_pol, policy_generation, typdatum->value);
+         }
 -- 
 2.43.0
 
