@@ -1735,6 +1735,7 @@ jobs:
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
+      #Experimental Feature do with your own risk !!!
       - name: "🦎 Kernel Version Spoof (kompatibel SUSFS, VINTF tetap asli)"
         if: ${{ inputs.kernelSpoofVersion != '' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -2410,7 +2411,7 @@ jobs:
           set -o pipefail
           trap 'echo "💾 Sisa disk:"; df -h / | tail -n 1' EXIT
 
-          LTO=thin \
+          LTO=full \
           BUILD_CONFIG=${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}/build.config.gki.aarch64 \
           build/build.sh -j"$(nproc --all)" 2>&1 | tee build_full.log
 
