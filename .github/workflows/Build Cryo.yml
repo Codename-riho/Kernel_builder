@@ -102,8 +102,8 @@ jobs:
       KERNEL_TAG: ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
       KERNEL_LOC_DIR: common_${{ matrix.base }}${{ matrix.ksu == 'noksu' && '_noksu' || '' }}
       KERNEL_NAME: ${{ matrix.base == 'gki' && 'common' || 'clo' }}
-      KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
-      KERNEL_BRANCH: ${{ matrix.base == 'gki' && 'google' || 'codelinaro' }}
+      KERNEL_REPO: ${{ matrix.base == 'gki' && 'https://android.googlesource.com/kernel/common' || 'https://git.codelinaro.org/clo/la/kernel/msm-5.15.git' }}
+      KERNEL_BRANCH: ${{ matrix.base == 'gki' && 'android13-5.15' || 'kernel.lnx.5.15.r16-rel' }}
       DEFCONFIG_NAME: gki_defconfig
       LOCAL_VERSION: ${{ matrix.base == 'gki' && '-Cryo-GKI' || '-Cryo-CLO' }}
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
