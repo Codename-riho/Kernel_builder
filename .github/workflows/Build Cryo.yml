@@ -2635,19 +2635,14 @@ jobs:
                 }'
             fi
             
-            # ── LTO: mode terbaca dari .config ──
+            # ── LTO: mode aktif dari .config ──
             if [ -n "$LTO_INFOS" ]; then
               # shellcheck disable=SC2086
               cat $LTO_INFOS | awk '
-                { k=$2 "|" $3
-                  if ($2==$3) okv[$2]=okv[$2] (okv[$2]==""?"":", ") $1
-                  else bad[k]=bad[k] (bad[k]==""?"":", ") $1 }
-                END {
-                  for (m in okv) print "- ✅ `LTO=" m "` (" okv[m] ")"
-                  for (b in bad) { split(b,p,"|"); print "- ⚠️ `LTO=" p[1] "` (diharapkan " p[2] ") di: " bad[b] }
-                }'
+                { m[$2]=m[$2] (m[$2]==""?"":", ") $1 }
+                END { for (k in m) print "- ℹ️ `LTO=" k "` (" m[k] ")" }'
             fi
-
+            
             # ── 2. Detail KSU (varian dengan nilai sama digabung satu baris) ──
             if [ -n "$KSU_INFOS" ]; then
               echo
