@@ -17,6 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 on:
+  schedule:
+    - cron: "0 19 * * 6"
   workflow_dispatch:
      inputs:
       kernel_variant:
@@ -2581,7 +2583,7 @@ jobs:
     needs: [build-kernels]
     if: ${{ !cancelled() }}
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - name: "📥 Download kernel artifacts"
@@ -2841,6 +2843,15 @@ jobs:
           archive: false
           retention-days: 30
           if-no-files-found: error
+
+      - name: "⬆️ Upload to GitHub Release"
+        if: needs.build-kernels.result == 'success' && github.event_name == 'schedule'
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ github.token }}
+          tag_name: "CryoStock"
+          files: ${{ env.ZIP_NAME }}
+          fail_on_unmatched_files: true
           
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
