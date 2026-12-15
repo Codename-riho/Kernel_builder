@@ -2846,7 +2846,7 @@ jobs:
           if-no-files-found: error
 
       - name: "⬆️ Upload to GitHub Release"
-        if: needs.build-kernels.result == 'success'
+        if: needs.build-kernels.result == 'success' && github.event_name == 'schedule'
         uses: softprops/action-gh-release@v3
         with:
           token: ${{ github.token }}
@@ -2873,6 +2873,8 @@ jobs:
           DEVICE_NAME: "Redmi Note 12 4G"
           SPOOF_INPUT: ${{ inputs.kernelSpoofVersion }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RELEASE_TAG: "CryoReborn"                       # must match tag_name above
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}   # success / skipped / failure
         run: |
           set -uo pipefail
           set +e   # notifikasi tidak boleh menggagalkan workflow
@@ -2947,6 +2949,14 @@ jobs:
             [ -z "$BD" ] || DATE=$(head -n1 "$BD" | tr -d '\r\n')
             [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || DATE=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
 
+            REL_BASE="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+            if [ "${RELEASE_OUTCOME:-}" = "success" ]; then
+              DL_LINE="⬇️ <a href=\"${REL_BASE}/download/${RELEASE_TAG}/${ZIP_NAME}\">Download ${ZIP_NAME}</a>
+          🏷 <a href=\"${REL_BASE}/tag/${RELEASE_TAG}\">Release page</a>"
+            else
+              DL_LINE="🔗 <a href=\"${RUN_URL}\">Download from Artifacts (run page)</a>"
+            fi
+
             MSG="✅ <b>Kernel Build Successful</b>
 
           <b>📦 Build Information:</b>
@@ -2969,7 +2979,7 @@ jobs:
           🕐 <b>Build Date:</b> $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M:%S WIB')
           📦 <b>Package:</b> <code>${ZIP_NAME}</code>
 
-          🔗 <a href=\"${RUN_URL}\">Unduh dari Artifacts (halaman run)</a>"
+          ${DL_LINE}"
           else
             
           # ───── GAGAL ─────
