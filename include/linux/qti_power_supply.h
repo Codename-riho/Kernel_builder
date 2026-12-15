@@ -11,6 +11,34 @@
 #define QTI_POWER_SUPPLY_TYPE_USB_HVDCP_3P5	22
 #define QTI_POWER_SUPPLY_TYPE_USB_FLOAT		23
 
+/*
+ * Xiaomi/Longcheer NOPMI charger stack: extra power supply types.
+ * Values are kept clear of the CLO QTI types (20-23) and of the upstream
+ * POWER_SUPPLY_TYPE_* enum (0-13), unlike the vendor tree which remaps the
+ * HVDCP types to 13-16 and would collide with POWER_SUPPLY_TYPE_WIRELESS.
+ */
+#ifndef QTI_POWER_SUPPLY_TYPE_BMS
+#define QTI_POWER_SUPPLY_TYPE_BMS		17	/* Battery Monitor System */
+#endif
+#ifndef POWER_SUPPLY_TYPE_PARALLEL
+#define POWER_SUPPLY_TYPE_PARALLEL		18	/* Parallel Path */
+#endif
+#ifndef POWER_SUPPLY_TYPE_MAIN
+#define POWER_SUPPLY_TYPE_MAIN			19	/* Main Path */
+#endif
+#ifndef POWER_SUPPLY_TYPE_WIPOWER
+#define POWER_SUPPLY_TYPE_WIPOWER		24	/* Wipower */
+#endif
+#ifndef POWER_SUPPLY_TYPE_UFP
+#define POWER_SUPPLY_TYPE_UFP			25	/* Type-C UFP */
+#endif
+#ifndef POWER_SUPPLY_TYPE_DFP
+#define POWER_SUPPLY_TYPE_DFP			26	/* Type-C DFP */
+#endif
+#ifndef POWER_SUPPLY_TYPE_CHARGE_PUMP
+#define POWER_SUPPLY_TYPE_CHARGE_PUMP		27
+#endif
+
 enum {
 	QTI_POWER_SUPPLY_CHARGER_SEC_NONE = 0,
 	QTI_POWER_SUPPLY_CHARGER_SEC_CP,
@@ -112,5 +140,13 @@ enum power_supply_typec_power_role {
 	QTI_POWER_SUPPLY_TYPEC_PR_SINK,
 	QTI_POWER_SUPPLY_TYPEC_PR_SOURCE,
 };
+
+typedef enum _NOPMI_CHARGER_IC_TYPE {
+	NOPMI_CHARGER_IC_NONE,
+	NOPMI_CHARGER_IC_MAXIM,
+	NOPMI_CHARGER_IC_SYV,
+	NOPMI_CHARGER_IC_SC,
+	NOPMI_CHARGER_IC_MAX
+} NOPMI_CHARGER_IC_TYPE;
 
 #endif /* __QTI_POWER_SUPPLY_H_ */
