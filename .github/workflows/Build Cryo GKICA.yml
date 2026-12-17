@@ -2767,7 +2767,7 @@ jobs:
           archive: false
           retention-days: 30
           if-no-files-found: error
-          
+
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
         env:
@@ -2802,13 +2802,15 @@ jobs:
           # tg_send <classic_html> <rich_html> <buttons_json>
           # 1) Rich Message (Bot API 10.5+)  2) sendPhoto (banner)  3) sendMessage. Falls through on any error.
           tg_send() {
-            local classic="$1" rich="$2" buttons="${3:-[]}" markup len resp
+            local classic="$1" rich="$2" buttons="${3:-[]}" markup len resp img_url
+            # the secret may hold a pasted <img src=...> tag or quotes: keep only the bare http(s) URL
+            img_url=$(printf '%s' "${TELEGRAM_IMAGE_URL:-}" | sed -n -E 's/.*(https?:\/\/[^"'"'"' <>]+).*/\1/p' | head -n1)
             markup=$(jq -cn --argjson b "$buttons" '{inline_keyboard:$b}')
 
             if [ "${TG_RICH:-true}" = "true" ] && [ -n "$rich" ]; then
               # banner (TELEGRAM_IMAGE_URL) goes on top as <img>; if Telegram rejects it, retry without
               local try img=""
-              [ -n "${TELEGRAM_IMAGE_URL:-}" ] && img="<img src="${TELEGRAM_IMAGE_URL}">"
+              [ -n "$img_url" ] && img="<img src=\"$(printf '%s' "$img_url" | esc)\">"
               for try in "${img}${rich}" "$rich"; do
                 resp=$(curl -sS "$API/sendRichMessage" \
                   --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
@@ -2823,10 +2825,10 @@ jobs:
             fi
 
             len=$(printf '%s' "$classic" | sed -e 's/<[^>]*>//g' | wc -m)
-            if [ -n "${TELEGRAM_IMAGE_URL:-}" ] && [ "$len" -le 1000 ]; then
+            if [ -n "$img_url" ] && [ "$len" -le 1000 ]; then
               resp=$(curl -sS "$API/sendPhoto" \
                 --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
-                --data-urlencode "photo=${TELEGRAM_IMAGE_URL}" \
+                --data-urlencode "photo=${img_url}" \
                 --data-urlencode "caption=${classic}" \
                 --data-urlencode "parse_mode=HTML" \
                 --data-urlencode "reply_markup=${markup}")
@@ -2898,12 +2900,12 @@ jobs:
                 '[[{text:"⬇️ Download (Artifacts)",url:$run,style:"primary"}]]')
             fi
 
-            INFO=$(printf '%-12s %s\n' \
+            INFO=$(printf '%-12s : %s\n' \
               "Kernel"  "Linux ${KVER_SHOW}" \
               "Android" "13-16" \
               "Branch"  "GKICA (GKI + CLO)" \
               "Device"  "${DEVICE_NAME}")
-            CONF=$(printf '%-12s %s\n' \
+            CONF=$(printf '%-12s : %s\n' \
               "LTO"         "Full" \
               "Tick Rate"   "250 Hz" \
               "Images"      "${IMAGES}" \
@@ -2962,11 +2964,11 @@ jobs:
             FAILED_LI=$(printf '%s' "$FAILED" | sed -e 's/^• \(.*\)$/<li>\1<\/li>/')
             BUTTONS=$(jq -cn --arg run "$RUN_URL" '[[{text:"🔍 Build log",url:$run,style:"danger"}]]')
 
-            INFO=$(printf '%-12s %s\n' \
+            INFO=$(printf '%-12s : %s\n' \
               "Kernel" "Linux ${KVER_SHOW}" \
               "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
               "Device" "$(printf '%s' "$DEVICE_NAME" | esc)")
-            CONF=$(printf '%-12s %s\n' \
+            CONF=$(printf '%-12s : %s\n' \
               "Variant"     "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
               "SUSFS"       "${SUSFS_TEXT}" \
