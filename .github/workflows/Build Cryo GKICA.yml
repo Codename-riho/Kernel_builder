@@ -2806,12 +2806,20 @@ jobs:
             markup=$(jq -cn --argjson b "$buttons" '{inline_keyboard:$b}')
 
             if [ "${TG_RICH:-true}" = "true" ] && [ -n "$rich" ]; then
-              resp=$(curl -sS "$API/sendRichMessage" \
-                --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
-                --data-urlencode "rich_message=$(jq -cn --arg h "$rich" '{html:$h,skip_entity_detection:true}')" \
-                --data-urlencode "reply_markup=${markup}")
-              if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (rich message)"; return 0; fi
-              echo "::warning::sendRichMessage ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null). Fallback ke HTML biasa."
+              # banner (TELEGRAM_IMAGE_URL) goes on top as <img>; if Telegram rejects it, retry without
+              local try img=""
+              [ -n "${TELEGRAM_IMAGE_URL:-}" ] && img="<img src="${TELEGRAM_IMAGE_URL}">"
+              for try in "${img}${rich}" "$rich"; do
+                resp=$(curl -sS "$API/sendRichMessage" \
+                  --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
+                  --data-urlencode "rich_message=$(jq -cn --arg h "$try" '{html:$h,skip_entity_detection:true}')" \
+                  --data-urlencode "reply_markup=${markup}")
+                if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (rich message)"; return 0; fi
+                echo "::warning::sendRichMessage ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null)"
+                [ -n "$img" ] || break
+                img=""
+              done
+              echo "::warning::Fallback ke HTML biasa."
             fi
 
             len=$(printf '%s' "$classic" | sed -e 's/<[^>]*>//g' | wc -m)
