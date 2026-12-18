@@ -2776,6 +2776,7 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_USER_ID: ${{ secrets.TELEGRAM_USER_ID }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_IMAGE_URL: ${{ secrets.TELEGRAM_IMAGE_URL }}
           KERNEL_VARIANT: ${{ inputs.kernel_variant || 'all' }}
           KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
@@ -2793,7 +2794,17 @@ jobs:
         run: |
           set -uo pipefail
           set +e   # notifikasi tidak boleh menggagalkan workflow
-          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_USER_ID:-}" ]; then
+          # Tujuan pesan: run terjadwal (schedule) -> TELEGRAM_CHAT_ID (channel/grup),
+          #               run manual / lainnya  -> TELEGRAM_USER_ID (chat pribadi)
+          CHAT_TARGET="${TELEGRAM_USER_ID:-}"
+          if [ "${GITHUB_EVENT_NAME:-}" = "schedule" ]; then
+            if [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+              CHAT_TARGET="${TELEGRAM_CHAT_ID}"
+            else
+              echo "::warning::TELEGRAM_CHAT_ID kosong, run terjadwal dikirim ke TELEGRAM_USER_ID"
+            fi
+          fi
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${CHAT_TARGET}" ]; then
             echo "::notice::Secret Telegram belum diisi, notifikasi dilewati"; exit 0
           fi
           API="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
@@ -2813,7 +2824,7 @@ jobs:
               [ -n "$img_url" ] && img="<img src=\"$(printf '%s' "$img_url" | esc)\">"
               for try in "${img}${rich}" "$rich"; do
                 resp=$(curl -sS "$API/sendRichMessage" \
-                  --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
+                  --data-urlencode "chat_id=${CHAT_TARGET}" \
                   --data-urlencode "rich_message=$(jq -cn --arg h "$try" '{html:$h,skip_entity_detection:true}')" \
                   --data-urlencode "reply_markup=${markup}")
                 if echo "$resp" | jq -e '.ok' >/dev/null 2>&1; then echo "✅ Telegram terkirim (rich message)"; return 0; fi
@@ -2827,7 +2838,7 @@ jobs:
             len=$(printf '%s' "$classic" | sed -e 's/<[^>]*>//g' | wc -m)
             if [ -n "$img_url" ] && [ "$len" -le 1000 ]; then
               resp=$(curl -sS "$API/sendPhoto" \
-                --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
+                --data-urlencode "chat_id=${CHAT_TARGET}" \
                 --data-urlencode "photo=${img_url}" \
                 --data-urlencode "caption=${classic}" \
                 --data-urlencode "parse_mode=HTML" \
@@ -2836,7 +2847,7 @@ jobs:
               echo "::warning::sendPhoto ditolak: $(echo "$resp" | jq -r '.description // empty' 2>/dev/null). Coba kirim teks."
             fi
             resp=$(curl -sS "$API/sendMessage" \
-              --data-urlencode "chat_id=${TELEGRAM_USER_ID}" \
+              --data-urlencode "chat_id=${CHAT_TARGET}" \
               --data-urlencode "parse_mode=HTML" \
               --data-urlencode 'link_preview_options={"is_disabled":true}' \
               --data-urlencode "reply_markup=${markup}" \
@@ -2998,4 +3009,3 @@ jobs:
 
           tg_send "$CLASSIC" "$RICH" "$BUTTONS"
           exit 0
-          
