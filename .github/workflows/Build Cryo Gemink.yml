@@ -3035,12 +3035,12 @@ jobs:
 
             INFO=$(printf '%-12s : %s\n' \
               "Kernel" "Linux ${KVER_SHOW}" \
-              "Android" "13-16" \
+              "Android" "13-17" \
               "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
               "LTO" "Full + -O2 Optimization" \
-              "Tick Rate" "250 Hz" \
+              "Tick Rate" "300 Hz" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
               "SUSFS" "${SUSFS_TEXT}" \
