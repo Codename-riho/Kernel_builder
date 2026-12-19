@@ -2913,7 +2913,7 @@ jobs:
 
             INFO=$(printf '%-12s : %s\n' \
               "Kernel"  "Linux ${KVER_SHOW}" \
-              "Android" "13-16" \
+              "Android" "13-17" \
               "Branch"  "GKICA (GKI + CLO)" \
               "Device"  "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
