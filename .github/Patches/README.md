@@ -9,9 +9,7 @@ Patch files in this directory are build inputs. Before changing or removing one,
 | `bbrv3/bbrv3-plb-gki-clo-5_15.patch` | WildKernels BBRv3/PLB backport, merged from the GKI and CLO ports | Main GKI/CLO, GKICA, and Gemink build workflows. |
 | `rtmutex/rtmutex-remove-waiter-use-waiter-task-cve-2026-43499.patch` | Upstream Linux stable fix; patch title identifies CVE-2026-43499 | Main GKI/CLO, GKICA, and Gemink build workflows. |
 | `ksun-add-more-managers-support-cryomod.patch` | KernelSU-Next multi-manager base, customized for Cryo | KSU manager setup in all three build workflows. |
-| `ksu-official-multi-manager.patch` | KernelSU Official multi-manager support, maintained in this repository | KSU manager setup in all three build workflows. |
-| `kowsu-susfs/kowsu-susfs-9c3618d.patch` | KowSU master at `9c3618d` (noted in the workflow as 2026-11-29) | KowSU + SUSFS path in all three build workflows. |
-| `kowsu-susfs/kowsu-susfs-44758e1.patch` | KowSU revision `44758e1`; older compatibility patch | KowSU + SUSFS fallback path in all three build workflows. |
+| `ksu-official-multi-manager.patch` | KernelSU Official multi-manager support, maintained in this repository | KSU manager setup in all three build workflows. | 
 | `ds28e16-halt-after-3-reset-failures.patch` | Local DS28E16 reset handling change | Not referenced by the current build workflows. Confirm its intended source and target before wiring it into a build. |
 
 ## Maintenance
