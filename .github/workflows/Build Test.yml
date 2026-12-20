@@ -1,4 +1,4 @@
-name: "Build Cryo Kernel (using dynamic injection setup)"  
+name: "Testing Kernel"  
   # Dynamic Kernel Build System setup If you find an issue,
   # immediately fix it yourself because the dynamic setup in my branch will be fixed if it is truly successful and running optimally. 
 
