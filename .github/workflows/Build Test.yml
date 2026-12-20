@@ -17,9 +17,6 @@ concurrency:
   cancel-in-progress: false
 
 on:
-  schedule:
-    - cron: "0 4 * * 6"
-      timezone: "Asia/Jakarta"
   workflow_dispatch:
      inputs:
       kernel_variant:
