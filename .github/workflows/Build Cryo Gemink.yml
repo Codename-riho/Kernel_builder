@@ -29,10 +29,12 @@ on:
         description: "Root manager untuk varian KSU"
         type: choice
         options:
-          - BakaSU 
+          - BakaSU
+          - BakaSU-dev
           - KowSU
           - SukiSU-Nova+KPM
-          - KernelSU-Next-pershoot 
+          - KSUN
+          - KSUN-SUSFS
           - KernelSU-Official
         default: "BakaSU"
       ksu_ref:
@@ -1055,6 +1057,12 @@ jobs:
               DEFAULT_REF=main
               NEED_SUSFS_PATCH=0
               ;;
+            BakaSU-dev)
+              REPO="Baka-SU/BakaSU"
+              SETUP_BRANCH=dev
+              DEFAULT_REF=dev
+              NEED_SUSFS_PATCH=0
+              ;;
             KowSU)
              REPO="KOWX712/KernelSU"
              SETUP_BRANCH=master
@@ -1062,12 +1070,21 @@ jobs:
              NEED_SUSFS_PATCH=1   # SUSFS lewat patch khusus KowSU (kowsu-susfs)
               ;;
             SukiSU-Nova+KPM)
-              REPO="SukiSU-Nova/SukiSU-Nova"
+              REPO="SukiSU-Nova/SukiSU-Nova"   # sebelumnya SukiSU-Ultra/SukiSU-Ultra
+              # setup.sh di branch main meng-clone dari server Gitea pribadi
+              # (git.zako.shirkneko.top:20004), bukan GitHub; setup.sh di branch
+              # builtin tetap meng-clone dari GitHub, jadi pakai itu.
               SETUP_BRANCH=builtin
               DEFAULT_REF=builtin
               NEED_SUSFS_PATCH=0
               ;;
-            KernelSU-Next-pershoot)
+            KSUN)
+              REPO="KernelSU-Next/KernelSU-Next"
+              SETUP_BRANCH=dev
+              DEFAULT_REF=dev
+              NEED_SUSFS_PATCH=0
+              ;;
+            KSUN-SUSFS|KernelSU-Next-pershoot)
               REPO="pershoot/KernelSU-Next"
               SETUP_BRANCH=dev-susfs
               DEFAULT_REF=dev-susfs
@@ -2420,6 +2437,46 @@ jobs:
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
                                   
+      - name: "📋 Catat warning proses build"
+        if: always()
+        working-directory: ${{ env.WORK_DIR }}
+        env:
+          VARIANT_NAME: ${{ env.KERNEL_TAG }}
+        run: |
+          set +e
+          LOG=build_full.log
+          if [ ! -s "$LOG" ]; then
+            printf '%s\t0\t-\t-\t(log build tidak ada)\n' "$VARIANT_NAME" > warn_info.txt
+            exit 0
+          fi
+          TAB="$(printf '\t')"
+          # Ambil baris warning compiler/linker/objtool/resolve_btfids (tanpa kode warna ANSI)
+          sed 's/\x1b\[[0-9;]*m//g' "$LOG" \
+            | grep -E 'warning:|(^|[^A-Za-z])WARN(ING)?:' > warn_raw.txt
+          # Format: varian <TAB> jumlah <TAB> flag <TAB> lokasi <TAB> pesan (pesan identik digabung)
+          awk -v v="$VARIANT_NAME" '
+            function trim(s){ gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+            {
+              i = index($0, "warning:")
+              if (i > 0) { loc = trim(substr($0, 1, i-1)); msg = trim(substr($0, i+8)) }
+              else if (match($0, /WARN(ING)?:/)) { loc = trim(substr($0, 1, RSTART-1)); msg = trim(substr($0, RSTART+RLENGTH)) }
+              else next
+              sub(/:$/, "", loc); sub(/:[0-9]+$/, "", loc)
+              sub(/^.*\/(common|clo|gkica)\//, "", loc)
+              gsub(/\t/, " ", msg); gsub(/\t/, " ", loc)
+              flag = "-"
+              if (match(msg, /\[-W[A-Za-z0-9_+=-]+\]$/)) flag = substr(msg, RSTART+1, RLENGTH-2)
+              if (loc == "") loc = "-"
+              if (!(msg in cnt)) { first[msg] = loc; fl[msg] = flag }
+              cnt[msg]++
+            }
+            END {
+              n = 0
+              for (m in cnt) { printf "%s\t%d\t%s\t%s\t%s\n", v, cnt[m], fl[m], first[m], m; n++ }
+              if (n == 0) printf "%s\t0\t-\t-\t(tidak ada warning)\n", v
+            }' warn_raw.txt | sort -t "$TAB" -k2,2nr > warn_info.txt
+          echo "📋 Warning build: $(wc -l < warn_raw.txt) baris, $(wc -l < warn_info.txt) unik"
+
       - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
         if: failure()
         uses: actions/upload-artifact@v7
@@ -2442,6 +2499,7 @@ jobs:
             ${{ env.WORK_DIR }}/config_check.txt
             ${{ env.WORK_DIR }}/ksu_info.txt
             ${{ env.WORK_DIR }}/bbr_info.txt
+            ${{ env.WORK_DIR }}/warn_info.txt
           retention-days: 1
           if-no-files-found: ignore
           
@@ -2517,6 +2575,7 @@ jobs:
           CHECKS=$(find ./artifacts -type f -name config_check.txt 2>/dev/null | sort)
           KSU_INFOS=$(find ./artifacts -type f -name ksu_info.txt 2>/dev/null | sort)
           BBR_INFOS=$(find ./artifacts -type f -name bbr_info.txt 2>/dev/null | sort)
+          WARN_INFOS=$(find ./artifacts -type f -name warn_info.txt 2>/dev/null | sort)
           INFO_FILE="kernel_config_info.md"
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
 
@@ -2584,6 +2643,55 @@ jobs:
                     printf "| %s | %s | `%s` | `%s` | %s B | %s file, %s hunk, +%s/-%s | dipatch %s, offset %s, fuzz %s | %s |\n", \
                       vars[order[i]], p[1], p[2], substr(p[3],1,12), p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], status }
                 }'
+            fi
+
+            echo
+
+            # ── 4. Warning dari proses build ──
+            if [ -n "$WARN_INFOS" ]; then
+              echo
+              echo "### ⚠️ Warning generated by build process"
+              # shellcheck disable=SC2086
+              cat $WARN_INFOS | awk -F'\t' '
+                function esc(s) { gsub(/\|/, "\\|", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); return s }
+                {
+                  v=$1
+                  if (!(v in sv)) { sv[v]=1; vo[++nv]=v }
+                  if ($2+0 == 0) next
+                  tot[v]+=$2; uniq[v]++
+                  fc[v SUBSEP $3]+=$2
+                  if (nd[v] < 10) {
+                    nd[v]++
+                    det[v] = det[v] sprintf("| %d | `%s` | %s |\n", $2, esc(substr($4,1,80)), esc(substr($5,1,160)))
+                  }
+                }
+                END {
+                  print "| Varian | Total | Unik | Flag teratas |"
+                  print "|---|---|---|---|"
+                  for (i=1; i<=nv; i++) {
+                    v=vo[i]; top=""
+                    for (r=1; r<=5; r++) {
+                      best=""; bc=0
+                      for (k in fc) { split(k, a, SUBSEP); if (a[1]!=v || (k in used)) continue; if (fc[k]>bc) { bc=fc[k]; best=k } }
+                      if (best=="") break
+                      used[best]=1; split(best, a, SUBSEP)
+                      top = top (top==""?"":", ") (a[2]=="-" ? "tanpa flag" : a[2]) " (" bc ")"
+                    }
+                    printf "| %s | %d | %d | %s |\n", v, tot[v], uniq[v], (top==""?"—":top)
+                  }
+                  for (i=1; i<=nv; i++) { v=vo[i]; if (tot[v]==0) continue
+                    print ""
+                    print "<details><summary>" v ": " nd[v] " warning teratas</summary>"
+                    print ""
+                    print "| Jml | Lokasi | Pesan |"
+                    print "|---|---|---|"
+                    printf "%s", det[v]
+                    print ""
+                    print "</details>"
+                  }
+                }'
+              echo
+              echo "Daftar lengkap: artifact \`config-check-<varian>\` → \`warn_info.txt\`"
             fi
 
             echo
