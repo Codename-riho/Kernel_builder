@@ -3068,6 +3068,10 @@ jobs:
       - name: "📦 Create release package"
         if: needs.build-kernels.result == 'success'
         id: package
+        env:
+          TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
+          LTO_INPUT: ${{ inputs.LtoOptimizations }}
+          TICK_INPUT: ${{ inputs.tickRate }}
         run: |
           set -e
 
@@ -3140,7 +3144,23 @@ jobs:
           +--------------------- * - + - * ---------------------+
           Installing Cryo Kernel...
           EOF
-          
+
+          # Isi baris LTO + Tick Rate sesuai input build (bukan teks statis)
+          case "${LTO_INPUT:-}" in
+            thin) LTO_TXT="Thin" ;;
+            full) LTO_TXT="Full" ;;
+            *)    [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TXT="Thin" || LTO_TXT="Full" ;;
+          esac
+          case "${TICK_INPUT:-default}" in
+            ""|default) TICK_TXT="Default" ;;
+            *)          TICK_TXT="${TICK_INPUT%Hz} HZ" ;;
+          esac
+          OLD_LINE=$(grep -F 'Full LTO + Tick Rate 250 HZ' AnyKernel3/banner)
+          # Padding dihitung hanya dari teks ASCII agar lebar kotak (55 kolom) tetap pas
+          NEW_LINE="|   • $(printf '%-48s' "${LTO_TXT} LTO + Tick Rate ${TICK_TXT}")|"
+          awk -v old="$OLD_LINE" -v new="$NEW_LINE" '$0==old{print new;next}{print}' AnyKernel3/banner > AnyKernel3/banner.tmp
+          mv AnyKernel3/banner.tmp AnyKernel3/banner
+
           # Create ZIP
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
           ZIP_NAME="CryoKernel_AK3-${DATE_WIB}.zip"
@@ -3184,6 +3204,8 @@ jobs:
           CUSTOM_CLANG_REPO: ${{ inputs.customClangRepo }}
           DEVICE_NAME: "Redmi Note 12 4G, Redmi Note 13 4G"
           SPOOF_INPUT: ${{ inputs.kernelSpoofVersion }}
+          LTO_INPUT: ${{ inputs.LtoOptimizations }}
+          TICK_INPUT: ${{ inputs.tickRate }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RELEASE_TAG: "CryoStock"                         # must match tag_name of the release step
           RELEASE_OUTCOME: ${{ steps.release.outcome }}    # success / skipped / failure (empty if no release step)
@@ -3276,6 +3298,16 @@ jobs:
 
           MANAGER=$(printf '%s' "$KSU_MANAGER${KSU_REF:+ @ $KSU_REF}" | esc)
           
+          case "${LTO_INPUT:-}" in
+            thin) LTO_TEXT="Thin" ;;
+            full) LTO_TEXT="Full" ;;
+            *)    [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TEXT="Thin" || LTO_TEXT="Full" ;;
+          esac
+          case "${TICK_INPUT:-default}" in
+            ""|default) TICK_TEXT="Default" ;;
+            *)          TICK_TEXT="${TICK_INPUT%Hz} Hz" ;;
+          esac
+
           KVER_SHOW="${KERNEL_VERSION}"
           [ -n "${SPOOF_INPUT:-}" ] && KVER_SHOW="${KERNEL_VERSION} (spoof: $(printf '%s' "$SPOOF_INPUT" | esc))"
 
@@ -3318,8 +3350,8 @@ jobs:
               "Branch" "android13-5.15 (GKI), kernel.lnx.5.15.r16-rel (CLO)" \
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
-              "LTO" "Full" \
-              "Tick Rate" "300 Hz" \
+              "LTO" "${LTO_TEXT}" \
+              "Tick Rate" "${TICK_TEXT}" \
               "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
