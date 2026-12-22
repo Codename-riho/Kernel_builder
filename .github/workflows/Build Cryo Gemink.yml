@@ -1,7 +1,5 @@
-name: "Build Cryo Kernel (using dynamic injection setup)"  
-  # Dynamic Kernel Build System setup If you find an issue,
-  # immediately fix it yourself because the dynamic setup in my branch will be fixed if it is truly successful and running optimally. 
-
+name: "Build Cryo Gemink"  
+  
 env:
   OUT_DIR: "out"
   KERNEL_VERSION: "5.15"
@@ -17,9 +15,6 @@ concurrency:
   cancel-in-progress: false
 
 on:
-  schedule:
-    - cron: "0 4 * * 6"
-      timezone: "Asia/Jakarta"
   workflow_dispatch:
      inputs:
       kernel_variant:
@@ -515,7 +510,6 @@ jobs:
             -d CONFIG_KERNEL_BZIP2 \
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
-            -e CONFIG_HZ_250 \
             -e CONFIG_KPROFILES 
           
           # Remove duplicate lines safely
@@ -770,7 +764,7 @@ jobs:
       - name: "💉 Inject Kprofiles + set default mode"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          KP_MODE: "0"        # 0 = Default/Disabled, 1 = Battery saver, 2 = Balance, 3 = Performance
+          KP_MODE: "3"        # 0 = Default/Disabled, 1 = Battery saver, 2 = Balance, 3 = Performance
           KP_STRICT: "0"      # 0 = gagal tetap lanjut build (non-fatal), 1 = build berhenti jika gagal
           KP_REF: ""          # opsional: tag/branch/commit untuk mengunci versi (kosong = terbaru)
         run: |
