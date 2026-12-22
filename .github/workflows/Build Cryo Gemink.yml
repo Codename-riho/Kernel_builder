@@ -2846,15 +2846,6 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: "⬆️ Upload to GitHub Release"
-        if: needs.build-kernels.result == 'success' && github.event_name == 'schedule'
-        uses: softprops/action-gh-release@v3
-        with:
-          token: ${{ github.token }}
-          tag_name: "CryoStock"
-          files: ${{ env.ZIP_NAME }}
-          fail_on_unmatched_files: true
-          
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
         env:
@@ -3009,10 +3000,11 @@ jobs:
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
               "LTO" "Full" \
-              "Tick Rate" "250 Hz" \
+              "Tick Rate" "300 Hz" \
               "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
+              "Kernel Mode?" "Gemink" \
               "SUSFS" "${SUSFS_TEXT}" \
               "Droidspaces" "${DROIDSPACES_TEXT}" \
               "Version" "Cryo-GKI-${DATE}, Cryo-CLO-${DATE}" \
