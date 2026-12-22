@@ -3016,6 +3016,7 @@ jobs:
             CONF=$(printf '%-12s : %s\n' \
               "LTO" "Full" \
               "Tick Rate" "250 Hz" \
+              "Kernel Mode?" "Daily" \
               "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
