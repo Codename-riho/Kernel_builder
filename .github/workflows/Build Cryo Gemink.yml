@@ -1,5 +1,7 @@
-name: "Build Cryo-Gemink Kernel GKICA (GKI + CLO merged source)"
-  
+name: "Build Cryo Kernel (using dynamic injection setup)"  
+  # Dynamic Kernel Build System setup If you find an issue,
+  # immediately fix it yourself because the dynamic setup in my branch will be fixed if it is truly successful and running optimally. 
+
 env:
   OUT_DIR: "out"
   KERNEL_VERSION: "5.15"
@@ -11,19 +13,26 @@ permissions:
   actions: read
 
 concurrency:
-  group: cryo-build-gemink-${{ github.ref }}
+  group: cryo-build-${{ github.ref }}
   cancel-in-progress: false
 
-on: 
+on:
+  schedule:
+    - cron: "0 4 * * 6"
+      timezone: "Asia/Jakarta"
   workflow_dispatch:
      inputs:
       kernel_variant:
-        description: "Varian kernel GKICA yang dibuild (ksu / noksu / all = keduanya)"
+        description: "Varian kernel yang dibuild (ksu/noksu x gki/clo; *-all = GKI dan CLO; all = semuanya)"
         type: choice
         options:
           - all
-          - ksu
-          - noksu
+          - ksu-gki
+          - ksu-clo
+          - noksu-gki
+          - noksu-clo
+          - ksu-all
+          - noksu-all
         default: "all"
       ksu_manager:
         description: "Root manager untuk varian KSU"
@@ -80,35 +89,37 @@ on:
                                   
 jobs:
   build-kernels:
-    name: "❄️ Build Cryo-Gemink GKICA${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
+    name: "❄️ Build Cryo ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }} kernel"
     runs-on: ubuntu-26.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        base: ["gkica"]
+        base: ${{ fromJSON(
+          (inputs.kernel_variant == 'ksu-gki' || inputs.kernel_variant == 'noksu-gki') && '["gki"]' ||
+          (inputs.kernel_variant == 'ksu-clo' || inputs.kernel_variant == 'noksu-clo') && '["clo"]' ||
+          '["gki","clo"]' ) }}
         ksu: ${{ fromJSON(
-          inputs.kernel_variant == 'ksu' && '["ksu"]' ||
-          inputs.kernel_variant == 'noksu' && '["noksu"]' ||
+          (inputs.kernel_variant == 'ksu-gki' || inputs.kernel_variant == 'ksu-clo' || inputs.kernel_variant == 'ksu-all') && '["ksu"]' ||
+          (inputs.kernel_variant == 'noksu-gki' || inputs.kernel_variant == 'noksu-clo' || inputs.kernel_variant == 'noksu-all') && '["noksu"]' ||
           '["ksu","noksu"]' ) }}
     env:
-      KERNEL_TAG: GKICA${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
+      KERNEL_TAG: ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
       KERNEL_LOC_DIR: common_${{ matrix.base }}${{ matrix.ksu == 'noksu' && '_noksu' || '' }}
-      KERNEL_NAME: gkica
+      KERNEL_NAME: ${{ matrix.base == 'gki' && 'common' || 'clo' }}
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
-      KERNEL_BRANCH: GKICA
+      KERNEL_BRANCH: ${{ matrix.base == 'gki' && 'google' || 'codelinaro' }}
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: -Cryo-Gemink
+      LOCAL_VERSION: ${{ matrix.base == 'gki' && '-Cryo-GKI' || '-Cryo-CLO' }}
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
       # default aman untuk schedule + manual run
-      KERNEL_VARIANT: "${{ inputs.kernel_variant || 'all' }}"   # all | ksu | noksu
+      KERNEL_VARIANT: "${{ inputs.kernel_variant || 'all' }}"   # all | ksu-gki | ksu-clo | noksu-gki | noksu-clo | ksu-all | noksu-all
       TOOLCHAIN_TYPE: "${{ inputs.toolchain_type || 'android-tools' }}"
       DROIDSPACES_SUPPORT: "${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}"   # mati saat schedule, ikut input saat manual
       SUSFS_SUPPORT: "${{ format('{0}', inputs.susfsSupport) == 'false' && 'false' || 'true' }}"   # bawaan: aktif
-      EXTRA_GOVERNOR: "${{ inputs.extraGovernor || 'reflex + vorpal' }}"   # reflex + vorpal | none
-      KSU_MANAGER: "${{ inputs.ksu_manager || 'BakaSU' }}"
+      KSU_MANAGER: "${{ inputs.ksu_manager || 'KSUN-SUSFS' }}"
       KSU_REF: "${{ inputs.ksu_ref || '' }}"
 
     steps:        
@@ -463,18 +474,14 @@ jobs:
             [ -n "$p" ] || continue
             apply_patch "$p"
             done < <(printf '%s\n' \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/0001-gki-fixup.patch" \
+            "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-gki-fixup.patch" \
             "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/0001-scripts-sign-builds.patch" \
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-Don-t-append-and-dirty-to-localversion.patch" \
-            "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/boefflaWLB.patch" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/gki_ptrace.patch" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/unicode_bypass_fix_6.1-.patch")
+            "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch")
             
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
             -e CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE \
-            -d CONFIG_CC_OPTIMIZE_FOR_SIZE \
             -e CONFIG_KALLSYMS \
             -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
@@ -508,9 +515,8 @@ jobs:
             -d CONFIG_KERNEL_BZIP2 \
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
-            -e CONFIG_HZ_300 \
-            -e CONFIG_KPROFILES \
-            -e CONFIG_I2C_MSM_GENI
+            -e CONFIG_HZ_250 \
+            -e CONFIG_KPROFILES 
           
           # Remove duplicate lines safely
           sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
@@ -522,6 +528,134 @@ jobs:
             echo "ඞ SUSFS_SUPPORT=${SUSFS_SUPPORT}"
             echo "⚔️ KSU_MANAGER=${KSU_MANAGER}"
             echo "🎯 KERNEL_VARIANT=${KERNEL_VARIANT}"
+
+      - name: "🔒 Backport fixes (CVE-2026-43499 rtmutex + glibc 2.38 host tools)"
+        working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
+        env:
+          RTMUTEX_PATCH_URL: https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/rtmutex/rtmutex-remove-waiter-use-waiter-task-cve-2026-43499.patch
+        run: |
+          set -euo pipefail
+
+          KVER=$(make -s kernelversion 2>/dev/null || echo "?")
+          KMAJ=$(echo "$KVER" | cut -d. -f1,2)
+          echo "🏷️  Versi kernel: $KVER"
+
+          fail() { echo "::error::$*"; exit 1; }
+
+          # ══ 1) CVE-2026-43499 (rtmutex: remove_waiter() memakai `current`) ═════
+          # Diperbaiki upstream di 5.15.212. Source GKI/GKICA (5.15.22x) sudah memuatnya;
+          # source CLO (5.15.206) belum. Keputusan diambil dari ISI source, bukan dari
+          # nama varian, jadi aman dijalankan di semua varian dan di re-run.
+          echo "::group::🔒 CVE-2026-43499 (rtmutex remove_waiter)"
+          RT=kernel/locking/rtmutex.c
+          if [ "$KMAJ" != "5.15" ]; then
+            echo "ℹ️ patch ini khusus 5.15 (kernel: $KMAJ), dilewati"
+          elif [ ! -f "$RT" ] || ! grep -q 'remove_waiter' "$RT"; then
+            echo "ℹ️ $RT / remove_waiter tidak ada, dilewati"
+          elif grep -q 'struct task_struct \*waiter_task = waiter->task;' "$RT"; then
+            echo "✅ sudah diperbaiki di source ini ($KVER), tidak perlu patch"
+          else
+            PATCH="${RUNNER_TEMP:-/tmp}/rtmutex-cve-2026-43499.patch"
+            echo "📥 Mengunduh $RTMUTEX_PATCH_URL"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$PATCH" "$RTMUTEX_PATCH_URL" \
+              || fail "Gagal mengunduh patch: $RTMUTEX_PATCH_URL"
+            [ -s "$PATCH" ] || fail "Patch kosong: $RTMUTEX_PATCH_URL"
+            echo "   SHA-256: $(sha256sum "$PATCH" | cut -d' ' -f1)"
+            if patch -p1 -R --dry-run -s -f --no-backup-if-mismatch < "$PATCH" >/dev/null 2>&1; then
+              echo "✅ patch sudah terpasang, dilewati"
+            elif patch -p1 --dry-run -s -f --no-backup-if-mismatch < "$PATCH" >/dev/null 2>&1; then
+              patch -p1 -s --batch --no-backup-if-mismatch < "$PATCH"
+              echo "✅ patch CVE-2026-43499 dipasang ke $KVER"
+            else
+              patch -p1 --dry-run --batch --no-backup-if-mismatch < "$PATCH" || true
+              fail "Patch CVE-2026-43499 tidak cocok dengan source ini ($KVER)"
+            fi
+            grep -q 'struct task_struct \*waiter_task = waiter->task;' "$RT" \
+              || fail "Verifikasi gagal: remove_waiter() belum memakai waiter->task"
+            grep -qE 'if \(unlikely\(ret < 0\)\)' kernel/locking/rtmutex_api.c \
+              || fail "Verifikasi gagal: rt_mutex_start_proxy_lock() belum memeriksa ret < 0"
+            echo "🔎 verifikasi OK: remove_waiter() memakai waiter->task, proxy-lock memeriksa ret < 0"
+          fi
+          echo "::endgroup::"
+
+          # ══ 2) Perbaikan build tools host untuk glibc >= 2.38 ═════════════════
+          # resolve_btfids (dan libsubcmd) dibangun dengan gcc host, bukan clang kernel.
+          echo "::group::🛠️ glibc >= 2.38 (resolve_btfids / libsubcmd)"
+          GLIBC=$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$' || true)
+          echo "glibc host: ${GLIBC:-tidak diketahui}"
+          ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
+
+          if [ -z "$GLIBC" ] || ! ver_ge "$GLIBC" 2.38; then
+            echo "ℹ️ glibc < 2.38, perbaikan tidak diperlukan"
+          else
+            # (a) Makefile resolve_btfids: teruskan CFLAGS ke build libsubcmd
+            MK=tools/bpf/resolve_btfids/Makefile
+            if [ ! -f "$MK" ]; then
+              echo "ℹ️ $MK tidak ada, dilewati"
+            elif grep -E '\$\(MAKE\) -C \$\(SUBCMD_SRC\)' "$MK" | grep -q 'EXTRA_CFLAGS'; then
+              echo "✅ (a) $MK sudah meneruskan EXTRA_CFLAGS ke libsubcmd"
+            elif grep -qE '\$\(MAKE\) -C \$\(SUBCMD_SRC\)' "$MK"; then
+              sed -i -E '/\$\(MAKE\) -C \$\(SUBCMD_SRC\)/ s/(\$\(MAKE\) -C \$\(SUBCMD_SRC\))/\1 EXTRA_CFLAGS="$(CFLAGS)"/' "$MK"
+              grep -E '\$\(MAKE\) -C \$\(SUBCMD_SRC\)' "$MK" | grep -q 'EXTRA_CFLAGS' \
+                || fail "(a) gagal menambahkan EXTRA_CFLAGS di $MK"
+              echo "✅ (a) EXTRA_CFLAGS ditambahkan ke $MK"
+            else
+              echo "ℹ️ (a) baris build libsubcmd di $MK tidak dikenali, dilewati"
+            fi
+
+            # (b) parse-options.c (hanya 5.10 / 5.15): `for (int i = ...)` -> deklarasi di awal blok
+            PO=tools/lib/subcmd/parse-options.c
+            if [ "$KMAJ" != "5.10" ] && [ "$KMAJ" != "5.15" ]; then
+              echo "ℹ️ (b) hanya untuk 5.10/5.15, dilewati"
+            elif [ ! -f "$PO" ]; then
+              echo "ℹ️ (b) $PO tidak ada, dilewati"
+            elif ! grep -qE '^[[:space:]]*for[[:space:]]*\([[:space:]]*int[[:space:]]+[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=' "$PO"; then
+              echo "✅ (b) $PO sudah memakai deklarasi di luar for, tidak perlu diubah"
+            else
+              python3 - "$PO" <<'PYEOF'
+          import re, sys
+          path = sys.argv[1]
+          src = open(path, encoding='utf-8').read().split('\n')
+          pat = re.compile(r'^(\s*)for\s*\(\s*int\s+([A-Za-z_]\w*)\s*=')
+          i = 0
+          changed = 0
+          while i < len(src):
+              m = pat.match(src[i])
+              if not m:
+                  i += 1
+                  continue
+              indent, name = m.group(1), m.group(2)
+              # blok penutup terdekat: baris sebelumnya yang berakhir '{' dengan indent lebih kecil
+              j = i - 1
+              while j >= 0 and not (src[j].rstrip().endswith('{') and
+                                    len(src[j]) - len(src[j].lstrip()) < len(indent)):
+                  j -= 1
+              if j < 0:
+                  raise SystemExit(f'blok penutup untuk baris {i+1} tidak ditemukan')
+              src[i] = re.sub(r'for\s*\(\s*int\s+', 'for (', src[i], count=1)
+              decl = f"{src[j][:len(src[j]) - len(src[j].lstrip())]}\tint {name};"
+              # hindari deklarasi ganda di blok yang sama
+              k = j + 1
+              dup = False
+              while k < i and len(src[k]) - len(src[k].lstrip()) >= len(decl) - len(decl.lstrip()) - 0:
+                  if src[k].strip() == f'int {name};':
+                      dup = True
+                      break
+                  k += 1
+              if not dup:
+                  src.insert(j + 1, decl)
+                  i += 1
+              changed += 1
+              i += 1
+          open(path, 'w', encoding='utf-8').write('\n'.join(src))
+          print(f'{changed} loop diubah')
+          PYEOF
+              grep -qE '^[[:space:]]*for[[:space:]]*\([[:space:]]*int[[:space:]]+[A-Za-z_]' "$PO" \
+                && fail "(b) masih ada 'for (int ...' di $PO"
+              echo "✅ (b) $PO diperbaiki"
+            fi
+          fi
+          echo "::endgroup::"
 
       - name: "🚄 Porting BBRv3 + PLB (patch)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -636,7 +770,7 @@ jobs:
       - name: "💉 Inject Kprofiles + set default mode"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
         env:
-          KP_MODE: "3"        # 0 = Default/Disabled, 1 = Battery saver, 2 = Balance, 3 = Performance
+          KP_MODE: "0"        # 0 = Default/Disabled, 1 = Battery saver, 2 = Balance, 3 = Performance
           KP_STRICT: "0"      # 0 = gagal tetap lanjut build (non-fatal), 1 = build berhenti jika gagal
           KP_REF: ""          # opsional: tag/branch/commit untuk mengunci versi (kosong = terbaru)
         run: |
@@ -767,7 +901,7 @@ jobs:
           fi
           warn "Inject Kprofiles gagal, dilewati. Kprofiles dinonaktifkan dan build tetap lanjut"
           exit 0
-
+          
       - name: "🏜️📦 Add Droidspaces Support (kABI patch + GKI defconfig)"
         if: ${{ env.DROIDSPACES_SUPPORT == 'true' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -1421,25 +1555,37 @@ jobs:
           echo "SUSFS4KSU @ $SUSFS_HEAD"
 
           SUSFS_KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
-          echo "🔧 Fix Susfs Patch Failed on stat.c "
+          echo " 🔧 Fix Susfs Patch Failed on stat.c "
           # Adaptasi hunk fs/stat.c: kernel 5.15.y baru sudah punya 'if (error) goto out_path;'
-          # setelah vfs_getattr() di vfs_statx(); konteks patch SUSFS lama belum memilikinya.
-          # Patcher Rust (.github/patch/susfs_stat_fix.rs) diunduh dan dikompilasi saat build
-          if ! command -v rustc >/dev/null 2>&1; then
-            echo "ℹ️ rustc belum ada, memasang..."
-            sudo apt-get install -y -qq rustc >/dev/null \
-              || { echo "::error::rustc tidak tersedia di runner"; exit 1; }
-          fi
-          STAT_FIX_DIR="$(mktemp -d)"
-          curl -fsSL --retry 3 -o "$STAT_FIX_DIR/susfs_stat_fix.rs" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/susfs_stat_fix.rs" \
-            || { echo "::error::Gagal mengunduh susfs_stat_fix.rs"; exit 1; }
-          rustc --edition 2021 -C opt-level=0 -C debuginfo=0 "$STAT_FIX_DIR/susfs_stat_fix.rs" -o "$STAT_FIX_DIR/susfs_stat_fix" \
-            || { echo "::error::Gagal mengompilasi patcher Rust stat.c"; exit 1; }
-          "$STAT_FIX_DIR/susfs_stat_fix" "$SUSFS_KERNEL_PATCH" fs/stat.c \
-            || { echo "::error::Patcher stat.c gagal"; exit 1; }
-          rm -rf "$STAT_FIX_DIR"
-          
+          # setelah vfs_getattr() di vfs_statx(), konteks patch SUSFS lama belum memilikinya
+          python3 - "$SUSFS_KERNEL_PATCH" <<'PYEOF'
+          import re, sys
+          pf = sys.argv[1]
+          src = open("fs/stat.c", encoding="utf-8").read()
+          m = re.search(r"static int vfs_statx\(.*?\n}\n", src, re.S)
+          if not m or not re.search(r"vfs_getattr\(&path, stat, request_mask, flags\);\n\tif \(error\)\n\t\tgoto out_path;", m.group(0)):
+              print("ℹ️ fs/stat.c: tidak perlu adaptasi SUSFS"); sys.exit(0)
+          L = open(pf, encoding="utf-8").read().split("\n")
+          s = next((i for i, l in enumerate(L) if l.startswith("diff --git a/fs/stat.c ")), None)
+          if s is None: sys.exit(0)
+          e = next((i for i in range(s + 1, len(L)) if L[i].startswith("diff --git ")), len(L))
+          T = " \terror = vfs_getattr(&path, stat, request_mask, flags);"
+          for i in range(s, e):
+              if not L[i].startswith("@@"): continue
+              j = next((k for k in range(i + 1, e) if L[k].startswith("@@")), e)
+              b = L[i + 1:j]
+              if T in b:
+                  k = b.index(T)
+                  if k + 1 < len(b) and b[k + 1].startswith("+"):
+                      b[k + 1:k + 1] = [" \tif (error)", " \t\tgoto out_path;"]
+                      a, c, d, f, t = re.match(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@(.*)", L[i]).groups()
+                      L[i] = f"@@ -{a},{int(c)+2} +{d},{int(f)+2} @@{t}"
+                      L[i + 1:j] = b
+                      open(pf, "w", encoding="utf-8").write("\n".join(L))
+                      print("🩹 fs/stat.c: hunk vfs_statx diadaptasi untuk kernel ini"); sys.exit(0)
+          print("ℹ️ fs/stat.c: hunk vfs_statx sudah sesuai / tidak ditemukan")
+          PYEOF
+
           KVER=$(awk '/^(VERSION|PATCHLEVEL|SUBLEVEL) =/{print $3}' Makefile | head -3 | paste -sd.)
           echo "🧪 Dry-run SUSFS kernel patch terhadap kernel ${KVER}..."
 
@@ -1610,6 +1756,7 @@ jobs:
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
+      #Experimental Feature do with your own risk !!!
       - name: "🦎 Kernel Version Spoof (kompatibel SUSFS, VINTF tetap asli)"
         if: ${{ inputs.kernelSpoofVersion != '' }}
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
@@ -2200,7 +2347,7 @@ jobs:
           fi
 
           echo "✅ Guard VINTF lolos: IPv6 NAT/Masquerade nonaktif"
-                     
+                    
       - name: "🔨 Build kernel (android-tools)"
         if: ${{ env.TOOLCHAIN_TYPE == 'android-tools' }}
         working-directory: ${{ env.WORK_DIR }}
@@ -2227,7 +2374,15 @@ jobs:
           fi
           echo "Membaca $CONFIG_OUT"
 
-          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE CONFIG_KPROFILES CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          # ── Mode LTO aktif (full | thin | none) dibaca dari .config ──
+          if   grep -q '^CONFIG_LTO_CLANG_FULL=y' "$CONFIG_OUT"; then LTO_MODE=full
+          elif grep -q '^CONFIG_LTO_CLANG_THIN=y' "$CONFIG_OUT"; then LTO_MODE=thin
+          elif grep -q '^CONFIG_LTO_NONE=y'       "$CONFIG_OUT"; then LTO_MODE=none
+          else LTO_MODE=unknown; fi
+          echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
+          echo "  ℹ Active LTO Mode: $LTO_MODE"
+          
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2266,7 +2421,7 @@ jobs:
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_LTO_CLANG_FULL CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE CONFIG_KPROFILES CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2275,6 +2430,14 @@ jobs:
 
           # Baca .config sekali saja: daftar semua opsi yang bernilai =y
           ENABLED=" $({ grep -E '^CONFIG_[A-Za-z0-9_]+=y$' out/.config || true; } | cut -d= -f1 | tr '\n' ' ') "
+
+          # ── Mode LTO aktif (full | thin | none) dibaca dari .config ──
+          if   grep -q '^CONFIG_LTO_CLANG_FULL=y' out/.config; then LTO_MODE=full
+          elif grep -q '^CONFIG_LTO_CLANG_THIN=y' out/.config; then LTO_MODE=thin
+          elif grep -q '^CONFIG_LTO_NONE=y'       out/.config; then LTO_MODE=none
+          else LTO_MODE=unknown; fi
+          echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
+          echo "  ℹ Active LTO Mode: $LTO_MODE"
 
           # Catat hasil (format: varian CONFIG ok|miss); dirangkum satu kali di job "Package Kernels"
           CHECK_FILE="$WORK_DIR/config_check.txt"
@@ -2307,7 +2470,7 @@ jobs:
           # --skip_encoding_btf_enum64 tetap dipertahankan karena BTF 5.15 belum mengenal enum64.
           PAHOLE_FLAGS="--btf_gen_floats --skip_encoding_btf_enum64"
           make ARCH=arm64 LLVM=1 $HOST PAHOLE_FLAGS="$PAHOLE_FLAGS" O=out -j"$(nproc --all)" Image 2>&1 | tee "$WORK_DIR/build_full.log"
-                                  
+
       - name: "📋 Catat warning proses build"
         if: always()
         working-directory: ${{ env.WORK_DIR }}
@@ -2333,7 +2496,7 @@ jobs:
               else if (match($0, /WARN(ING)?:/)) { loc = trim(substr($0, 1, RSTART-1)); msg = trim(substr($0, RSTART+RLENGTH)) }
               else next
               sub(/:$/, "", loc); sub(/:[0-9]+$/, "", loc)
-              sub(/^.*\/(common|clo|gkica)\//, "", loc)
+              sub(/^.*\/(common|clo)\//, "", loc)
               gsub(/\t/, " ", msg); gsub(/\t/, " ", loc)
               flag = "-"
               if (match(msg, /\[-W[A-Za-z0-9_+=-]+\]$/)) flag = substr(msg, RSTART+1, RLENGTH-2)
@@ -2347,7 +2510,7 @@ jobs:
               if (n == 0) printf "%s\t0\t-\t-\t(tidak ada warning)\n", v
             }' warn_raw.txt | sort -t "$TAB" -k2,2nr > warn_info.txt
           echo "📋 Warning build: $(wc -l < warn_raw.txt) baris, $(wc -l < warn_info.txt) unik"
-
+                                  
       - name: "🚨 Kumpulkan Log Error (Jika Gagal)"
         if: failure()
         uses: actions/upload-artifact@v7
@@ -2370,6 +2533,7 @@ jobs:
             ${{ env.WORK_DIR }}/config_check.txt
             ${{ env.WORK_DIR }}/ksu_info.txt
             ${{ env.WORK_DIR }}/bbr_info.txt
+            ${{ env.WORK_DIR }}/lto_info.txt
             ${{ env.WORK_DIR }}/warn_info.txt
           retention-days: 1
           if-no-files-found: ignore
@@ -2427,7 +2591,7 @@ jobs:
     needs: [build-kernels]
     if: ${{ !cancelled() }}
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - name: "📥 Download kernel artifacts"
@@ -2446,6 +2610,7 @@ jobs:
           CHECKS=$(find ./artifacts -type f -name config_check.txt 2>/dev/null | sort)
           KSU_INFOS=$(find ./artifacts -type f -name ksu_info.txt 2>/dev/null | sort)
           BBR_INFOS=$(find ./artifacts -type f -name bbr_info.txt 2>/dev/null | sort)
+          LTO_INFOS=$(find ./artifacts -type f -name lto_info.txt 2>/dev/null | sort)
           WARN_INFOS=$(find ./artifacts -type f -name warn_info.txt 2>/dev/null | sort)
           INFO_FILE="kernel_config_info.md"
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
@@ -2479,7 +2644,15 @@ jobs:
                   }
                 }'
             fi
-
+            
+            # ── LTO: mode aktif dari .config ──
+            if [ -n "$LTO_INFOS" ]; then
+              # shellcheck disable=SC2086
+              cat $LTO_INFOS | awk '
+                { m[$2]=m[$2] (m[$2]==""?"":", ") $1 }
+                END { for (k in m) print "- ℹ️ `LTO=" k "` (" m[k] ")" }'
+            fi
+            
             # ── 2. Detail KSU (varian dengan nilai sama digabung satu baris) ──
             if [ -n "$KSU_INFOS" ]; then
               echo
@@ -2515,8 +2688,6 @@ jobs:
                       vars[order[i]], p[1], p[2], substr(p[3],1,12), p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], status }
                 }'
             fi
-
-            echo
 
             # ── 4. Warning dari proses build ──
             if [ -n "$WARN_INFOS" ]; then
@@ -2623,12 +2794,12 @@ jobs:
           |                                                     |
           |                C R Y O   K E R N E L                |
           |   -----*  Forged in the cold of Snezhnaya  *-----   |
-          |                     by Dyatzhya                     |
+          |                    by Dyatzhya                    |
           |                                                     |
           +--------------------- * - + - * ---------------------+
           |                                                     |
           |  * CRYO AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ |
-          |   • Full LTO + Tick Rate 300 HZ + -02 optimization  |
+          |   • Full LTO + Tick Rate 250 HZ                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
           |                                                     |
@@ -2659,7 +2830,7 @@ jobs:
           
           # Create ZIP
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
-          ZIP_NAME="CryoGemink-${DATE_WIB}.zip"
+          ZIP_NAME="CryoKernel_AK3-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
           sha256sum Image.* > SHA256SUMS
@@ -2680,6 +2851,15 @@ jobs:
           archive: false
           retention-days: 30
           if-no-files-found: error
+
+      - name: "⬆️ Upload to GitHub Release"
+        if: needs.build-kernels.result == 'success' && github.event_name == 'schedule'
+        uses: softprops/action-gh-release@v3
+        with:
+          token: ${{ github.token }}
+          tag_name: "CryoStock"
+          files: ${{ env.ZIP_NAME }}
+          fail_on_unmatched_files: true
           
       - name: "📱 Send to Telegram"
         if: ${{ !cancelled() }}
@@ -2690,7 +2870,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_USER_ID: ${{ secrets.TELEGRAM_USER_ID }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_IMAGE_URL: ${{ secrets.TELEGRAM_IMAGE_URL }}
+          TELEGRAM_IMAGE_URL: ${{ secrets.CITELEGRAM_IMAGE_URL }}
           KERNEL_VARIANT: ${{ inputs.kernel_variant || 'all' }}
           KSU_MANAGER: ${{ inputs.ksu_manager || 'BakaSU' }}
           KSU_REF: ${{ inputs.ksu_ref }}
@@ -2698,10 +2878,10 @@ jobs:
           DROIDSPACES_SUPPORT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.droidspaces_support) != 'false' && 'true' || 'false' }}
           TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
           CUSTOM_CLANG_REPO: ${{ inputs.customClangRepo }}
-          DEVICE_NAME: "Redmi Note 12 4G"
+          DEVICE_NAME: "Redmi Note 12 4G, Redmi Note 13 4G"
           SPOOF_INPUT: ${{ inputs.kernelSpoofVersion }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RELEASE_TAG: "Cryo-Gemink"                       # must match tag_name of the release step
+          RELEASE_TAG: "CryoStock"                         # must match tag_name of the release step
           RELEASE_OUTCOME: ${{ steps.release.outcome }}    # success / skipped / failure (empty if no release step)
           TG_RICH: "true"                                  # false = always use classic HTML message
         run: |
@@ -2781,9 +2961,13 @@ jobs:
             DROIDSPACES_TEXT="Enabled Proper Working"; fi
 
           case "$KERNEL_VARIANT" in
-            ksu)   VARIANT_TEXT="KSU (GKICA)" ;;
-            noksu) VARIANT_TEXT="NoKSU (GKICA)" ;;
-            *)     VARIANT_TEXT="KSU + NoKSU (GKICA, semua varian)" ;;
+            ksu-gki)   VARIANT_TEXT="KSU (GKI)" ;;
+            ksu-clo)   VARIANT_TEXT="KSU (CLO)" ;;
+            noksu-gki) VARIANT_TEXT="NoKSU (GKI)" ;;
+            noksu-clo) VARIANT_TEXT="NoKSU (CLO)" ;;
+            ksu-all)   VARIANT_TEXT="KSU (GKI + CLO)" ;;
+            noksu-all) VARIANT_TEXT="NoKSU (GKI + CLO)" ;;
+            *)         VARIANT_TEXT="KSU + NoKSU (GKI + CLO, semua varian)" ;;
           esac
 
           MANAGER=$(printf '%s' "$KSU_MANAGER${KSU_REF:+ @ $KSU_REF}" | esc)
@@ -2827,20 +3011,20 @@ jobs:
             INFO=$(printf '%-12s : %s\n' \
               "Kernel" "Linux ${KVER_SHOW}" \
               "Android" "13-17" \
-              "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
+              "Branch" "android13-5.15 (GKI), kernel.lnx.5.15.r16-rel (CLO)" \
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
-              "LTO" "Full + -O2 Optimization" \
-              "Tick Rate" "300 Hz" \
+              "LTO" "Full" \
+              "Tick Rate" "250 Hz" \
+              "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
               "SUSFS" "${SUSFS_TEXT}" \
               "Droidspaces" "${DROIDSPACES_TEXT}" \
-              "Gaming Mode" "Enabled Force Push Performance" \
-              "Version" "Cryo-GKICA-${DATE}" \
+              "Version" "Cryo-GKI-${DATE}, Cryo-CLO-${DATE}" \
               "Build Tools" "${BUILD_TOOLS}")
 
-            CLASSIC="<a href=\"${TITLE_URL}\"><b>Cryo Kernel · Gemink</b></a>
+            CLASSIC="<a href=\"${TITLE_URL}\"><b>Cryo Kernel · GKI + CLO</b></a>
           ✅ Build successful · ${NOW}
 
           <b>BUILD INFO</b>
@@ -2848,7 +3032,7 @@ jobs:
           <b>CONFIGURATION</b>
           <pre><code>${CONF}</code></pre>
           📦 <code>${ZIP_NAME}</code>"
-            RICH="<h2><a href=\"${TITLE_URL}\">Cryo Kernel · Gemink</a></h2>
+            RICH="<h2><a href=\"${TITLE_URL}\">Cryo Kernel · GKI + CLO</a></h2>
           <p>✅ Build successful · ${NOW}</p>
           <h3>BUILD INFO</h3>
           <pre><code>${INFO}</code></pre>
@@ -2890,7 +3074,7 @@ jobs:
 
             INFO=$(printf '%-12s : %s\n' \
               "Kernel" "Linux ${KVER_SHOW}" \
-              "Branch" "GKICA (android13-5.15-lts + kernel.lnx.5.15.r16-rel)" \
+              "Branch" "android13-5.15-lts (GKI), kernel.lnx.5.15.r16-rel (CLO)" \
               "Device" "$(printf '%s' "$DEVICE_NAME" | esc)")
             CONF=$(printf '%-12s : %s\n' \
               "Variant" "${VARIANT_TEXT}" \
@@ -2899,7 +3083,7 @@ jobs:
               "Droidspaces" "${DROIDSPACES_TEXT}" \
               "Build Tools" "${BUILD_TOOLS}")
 
-            CLASSIC="<a href=\"${RUN_URL}\"><b>Cryo Kernel · Gemink</b></a>
+            CLASSIC="<a href=\"${RUN_URL}\"><b>Cryo Kernel · GKI + CLO</b></a>
           ❌ Build failed · ${NOW}
 
           <b>BUILD INFO</b>
@@ -2909,7 +3093,7 @@ jobs:
           💥 <b>Failed at:</b>
           ${FAILED}
           Error logs: artifact <code>error-logs-*</code> (build_full.log)"
-            RICH="<h2><a href=\"${RUN_URL}\">Cryo Kernel · Gemink</a></h2>
+            RICH="<h2><a href=\"${RUN_URL}\">Cryo Kernel · GKI + CLO</a></h2>
           <p>❌ Build failed · ${NOW}</p>
           <h3>BUILD INFO</h3>
           <pre><code>${INFO}</code></pre>
