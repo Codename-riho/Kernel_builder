@@ -2855,6 +2855,7 @@ jobs:
           if-no-files-found: error
 
       - name: "⬆️ Upload to GitHub Release"
+        id: release
         if: needs.build-kernels.result == 'success' && github.event_name == 'schedule'
         uses: softprops/action-gh-release@v3
         with:
