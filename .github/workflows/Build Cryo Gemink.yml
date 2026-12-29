@@ -703,10 +703,10 @@ jobs:
           REFLEX_SHA256: dda6df62601e6e695bb476437cd2bfb7109b8e7fc7bd86e851934367157c8a8c
           VORPAL_SHA256: be8fd4db383027e2ab78f85c3f3c698862c7cfc73a9c74199139fe5a824c949c
           COMPAT_SHA256: 979bc03cb15e489deb804fa66487afece465417e2d3ae45dd9a39f9b9c13bb90
-          # Boost vruntime saat enqueue mengubah se->vruntime milik entity yang sudah di
-          # rb-tree tanpa dequeue/enqueue ulang (urutan tree bisa tidak konsisten).
-          # Mati secara bawaan; set "true" hanya untuk eksperimen.
-          ENQUEUE_BOOST: "false"
+          # Boost wakeup untuk task gaming (prio normal atau lebih tinggi): tambahan kredit
+          # sleeper 1 ms di place_entity(), dihitung SEBELUM entity masuk rb-tree sehingga
+          # urutan tree tetap konsisten. Set "false" untuk mematikan.
+          WAKEUP_BOOST: "true"
         run: |
           set -euo pipefail
 
@@ -847,23 +847,28 @@ jobs:
                  "\t\treturn delta < (s64)sysctl_sched_migration_cost * 2;\n"
                  "\t}\n\n" + m.group(2))
 
-          if os.environ.get("ENQUEUE_BOOST") == "true":
-              # Diikat ke enqueue_task_fair lewat h_nr_running++ (pola yang sama juga ada di dequeue_task_fair)
-              inject(F, "fair.c: enqueue boost (eksperimental)", "cryo-gaming:enqueue",
-                     r"(\tfor_each_sched_entity\(se\) \{\n\t\tcfs_rq = cfs_rq_of\(se\);\n\n)(\t\tupdate_load_avg\(cfs_rq, se, UPDATE_TG\);\n\t\tse_update_runnable\(se\);\n\t\tupdate_cfs_group\(se\);\n\n\t\tcfs_rq->h_nr_running\+\+;)",
+          if os.environ.get("WAKEUP_BOOST") == "true":
+              # place_entity() dipanggil dari enqueue_entity() sebelum __enqueue_entity(), jadi
+              # mengubah vruntime di sini aman (entity belum ada di rb-tree). Kredit tambahan
+              # dibatasi 1 ms di atas kredit sleeper bawaan.
+              inject(F, "fair.c: wakeup boost di place_entity", "cryo-gaming:place_entity",
+                     r"(\t\tif \(sched_feat\(GENTLE_FAIR_SLEEPERS\)\)\n\t\t\tthresh >>= 1;\n\n\t\tvruntime -= thresh;\n)",
                      lambda m: m.group(1) +
-                     "\t\t/* cryo-gaming:enqueue */\n"
-                     "\t\tif (unlikely(sched_gaming_active && entity_is_task(se) &&\n"
-                     "\t\t\t     task_of(se)->static_prio <= DEFAULT_PRIO))\n"
-                     "\t\t\tse->vruntime -= min_t(u64, se->vruntime, NSEC_PER_MSEC);\n\n" + m.group(2))
+                     "\n\t\t/* cryo-gaming:place_entity (1 ms extra sleeper credit for gaming wakeups) */\n"
+                     "\t\tif (unlikely(sched_gaming_active) && entity_is_task(se) &&\n"
+                     "\t\t    task_of(se)->static_prio <= DEFAULT_PRIO)\n"
+                     "\t\t\tvruntime -= min_t(u64, vruntime, NSEC_PER_MSEC);\n")
           else:
-              print("- fair.c: enqueue boost dilewati (ENQUEUE_BOOST=false)")
+              print("- fair.c: wakeup boost dilewati (WAKEUP_BOOST=false)")
           PY
 
           # Verifikasi akhir: penanda unik + operator benar + sched_gaming_active terdefinisi sekali
           for MARK in "cryo-gaming:decl" "cryo-gaming:update_curr" "cryo-gaming:preempt_tick" "cryo-gaming:task_hot"; do
             grep -qF "$MARK" kernel/sched/fair.c || fail "patch fair.c tidak terpasang: $MARK"
           done
+          if [ "${WAKEUP_BOOST}" = "true" ]; then
+            grep -qF "cryo-gaming:place_entity" kernel/sched/fair.c || fail "patch wakeup boost tidak terpasang"
+          fi
           grep -qE 'DEFAULT_PRIO &$' kernel/sched/fair.c && fail "operator '&' (bitwise) tersisa di fair.c, seharusnya '&&'"
           for MARK in "bool input_ok;" "input_ok = !input_register_handler" "if (input_ok)"; do
             grep -qF "$MARK" kernel/sched/cpufreq_vorpal.c || fail "fix Vorpal hilang: $MARK"
@@ -872,7 +877,7 @@ jobs:
           [ "$DEFS" = 1 ] || fail "sched_gaming_active harus didefinisikan tepat sekali di kernel/sched (ditemukan: $DEFS)"
           echo "::endgroup::"
 
-          echo "✅ Reflex + Vorpal terpasang (enqueue boost: ${ENQUEUE_BOOST}); governor default tetap diatur oleh step walt"
+          echo "✅ Reflex + Vorpal terpasang (wakeup boost: ${WAKEUP_BOOST}); governor default tetap diatur oleh step walt"
 
       - name: "🔒 Backport fixes (CVE-2026-43499 rtmutex + glibc 2.38 host tools)"
         working-directory: ${{ env.KERNEL_LOC_DIR }}/${{ env.KERNEL_NAME }}
