@@ -1,11 +1,11 @@
-From 3140d037745c4ffd861499afce7573e3cf052679 Mon Sep 17 00:00:00 2001
+From ebf50aeb113653934fa561b99cfc5672ff5049eb Mon Sep 17 00:00:00 2001
 From: Dyatz <Codename-riho@github.com>
 Date: Sun, 15 Nov 2026 21:49:10 +0000
 Subject: [PATCH] kernel: add multi-manager support (hard cap 1, signature
  re-check, revoke)
 
 Trust a list of manager signatures (KSUN, pershoot, KOWSU, MamboSU,
-Ksu, SukiSU, BakaSU/ReSukiSU) and allow at most one verified manager
+Ksu, BakaSU/ReSukiSU; SukiSU Ultra is not trusted) and allow at most one verified manager
 to be crowned at a time.
 
 - apk_sign.c: read the APK signing certificate and hash it once, then
@@ -47,19 +47,28 @@ policy generation and notifies the snapshot readers, as upstream does.
 The slot writers (add/remove/invalidate/set) therefore live in
 throne_tracker.c instead of being inline in manager_identity.h.
 
+- supercall/dispatch.c: answer the downstream ioctls of the community
+  forks (100 GET_FULL_VERSION, 101 HOOK_TYPE, 102 SET_SPOOF_VERSION,
+  103 DYNAMIC_MANAGER, 105 GET_MANAGERS, 106 GET_KERNEL_PATCH_IMPLEMENT)
+  with their wire layout, so SukiSU/ReSukiSU managers no longer get
+  -ENOTTY and show a blank version, unknown hook type or empty manager
+  list. Requests that would weaken the fixed manager policy (dynamic
+  signature changes, spoof version) are refused with -EOPNOTSUPP. The
+  base protocol (cmds 1..25, uapi_version) is untouched, so official
+  KernelSU managers and their WebUI keep working.
 ---
- kernel/Kbuild                     |  34 +++-
- kernel/manager/apk_sign.c         | 183 ++++++++++++++++----
- kernel/manager/manager_identity.h | 166 ++++++++++++++++--
- kernel/manager/throne_tracker.c   | 279 +++++++++++++++++++++++++++++-
+ kernel/Kbuild                     |  34 ++-
+ kernel/manager/apk_sign.c         | 183 ++++++++++++---
+ kernel/manager/manager_identity.h | 132 ++++++++++-
+ kernel/manager/throne_tracker.c   | 359 ++++++++++++++++++++++++++++--
  kernel/manager/throne_tracker.h   |  14 ++
  kernel/policy/allowlist.c         |   2 +-
- kernel/supercall/dispatch.c       |   5 +-
+ kernel/supercall/dispatch.c       | 192 +++++++++++++++-
  kernel/supercall/supercall.c      |   6 +-
- 8 files changed, 630 insertions(+), 59 deletions(-)
+ 8 files changed, 850 insertions(+), 72 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
-index 732ce8ac..758f8f7f 100644
+index a3e588e..e3514a7 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
 @@ -221,10 +221,40 @@ KSU_NEW_DCACHE_FLUSH := $(shell grep -q __flush_dcache_area $(srctree)/arch/arm6
@@ -68,8 +77,8 @@ index 732ce8ac..758f8f7f 100644
  ifndef KSU_NEXT_MANAGER_LIST
 -# KSUN, pershoot
 -KSU_NEXT_MANAGER_LIST := 0x3e6:79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7,0x338:f26471a28031130362bce7eebffb9a0b8afc3095f163ce0c75a309f03b644a1f
-+# KSUN, pershoot, KOWSU, MamboSU, Ksu, SukiSU, BakaSU/ReSukiSU
-+KSU_NEXT_MANAGER_LIST := 0x3e6:79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7,0x338:f26471a28031130362bce7eebffb9a0b8afc3095f163ce0c75a309f03b644a1f,0x375:484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588,0x384:a9462b8b98ea1ca7901b0cbdcebfaa35f0aa95e51b01d66e6b6d2c81b97746d8,0x033b:c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6,0x35c:947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef,0x377:d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64
++# KSUN, pershoot, KOWSU, MamboSU, Ksu, BakaSU/ReSukiSU (SukiSU Ultra is not trusted)
++KSU_NEXT_MANAGER_LIST := 0x3e6:79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7,0x338:f26471a28031130362bce7eebffb9a0b8afc3095f163ce0c75a309f03b644a1f,0x375:484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588,0x384:a9462b8b98ea1ca7901b0cbdcebfaa35f0aa95e51b01d66e6b6d2c81b97746d8,0x033b:c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6,0x377:d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64
  endif
  
 +# Signature tambahan (<hex size>:<sha256 cert>, pisah koma) yang DITAMBAHKAN ke daftar di atas,
@@ -106,7 +115,7 @@ index 732ce8ac..758f8f7f 100644
  ccflags-y += -DKSU_MANAGER_PACKAGE=\"$(KSU_MANAGER_PACKAGE)\"
  $(info -- KernelSU-Next Manager package name: $(KSU_MANAGER_PACKAGE))
 diff --git a/kernel/manager/apk_sign.c b/kernel/manager/apk_sign.c
-index 327b3269..c9f8568a 100644
+index 327b326..c9f8568 100644
 --- a/kernel/manager/apk_sign.c
 +++ b/kernel/manager/apk_sign.c
 @@ -28,6 +28,12 @@ struct sdesc {
@@ -347,7 +356,7 @@ index 327b3269..c9f8568a 100644
  	return false;
  }
 diff --git a/kernel/manager/manager_identity.h b/kernel/manager/manager_identity.h
-index 5e79e0b3..9a2ac4c2 100644
+index 5e79e0b..9a2ac4c 100644
 --- a/kernel/manager/manager_identity.h
 +++ b/kernel/manager/manager_identity.h
 @@ -1,11 +1,24 @@
@@ -520,7 +529,7 @@ index 5e79e0b3..9a2ac4c2 100644
  
  #endif // __KSU_H_MANAGER_IDENTITY
 diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
-index ef3ee80d..8198d7ab 100644
+index ef3ee80..8198d7a 100644
 --- a/kernel/manager/throne_tracker.c
 +++ b/kernel/manager/throne_tracker.c
 @@ -4,6 +4,7 @@
@@ -963,7 +972,7 @@ index ef3ee80d..8198d7ab 100644
  	// then prune the allowlist
  	ksu_prune_allowlist(is_uid_exist, &uid_list);
 diff --git a/kernel/manager/throne_tracker.h b/kernel/manager/throne_tracker.h
-index db648c23..e72200d2 100644
+index db648c2..e72200d 100644
 --- a/kernel/manager/throne_tracker.h
 +++ b/kernel/manager/throne_tracker.h
 @@ -21,11 +21,25 @@ static inline void track_throne(bool prune_only)
@@ -993,7 +1002,7 @@ index db648c23..e72200d2 100644
  
  static inline void susfs_renew_uid_filters(void)
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
-index b6295994..bc415f29 100644
+index b629599..bc415f2 100644
 --- a/kernel/policy/allowlist.c
 +++ b/kernel/policy/allowlist.c
 @@ -353,7 +353,7 @@ bool __ksu_is_allow_uid_for_current(uid_t uid)
@@ -1006,7 +1015,7 @@ index b6295994..bc415f29 100644
          return false;
      }
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index ebd6061c..685f3050 100644
+index ebd6061..5609180 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
 @@ -375,8 +375,11 @@ static int do_uid_should_umount(void __user *arg)
@@ -1022,8 +1031,224 @@ index ebd6061c..685f3050 100644
  
      if (copy_to_user(arg, &cmd, sizeof(cmd))) {
          pr_err("get_manager_appid: copy_to_user failed\n");
+@@ -779,21 +782,26 @@ static int add_try_umount(void __user *arg)
+     return 0;
+ }
+ 
+-static int do_get_hook_mode(void __user *arg)
++static const char *ksu_hook_mode_name(void)
+ {
+-    struct ksu_get_hook_mode_cmd cmd = {0};
+-
+ #ifndef CONFIG_KSU_SUSFS
+ #ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+-    strscpy(cmd.mode, "Tracepoint", sizeof(cmd.mode));
++    return "Tracepoint";
+ #else
+-    strscpy(cmd.mode, "Kprobes", sizeof(cmd.mode));
++    return "Kprobes";
+ #endif
+ #elif defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) || defined(CONFIG_KPROBES)
+-    strscpy(cmd.mode, "Hybrid", sizeof(cmd.mode));
++    return "Hybrid";
+ #else
+-    strscpy(cmd.mode, "Inline", sizeof(cmd.mode));
++    return "Inline";
+ #endif
++}
++
++static int do_get_hook_mode(void __user *arg)
++{
++    struct ksu_get_hook_mode_cmd cmd = {0};
++
++    strscpy(cmd.mode, ksu_hook_mode_name(), sizeof(cmd.mode));
+ 
+     if (copy_to_user(arg, &cmd, sizeof(cmd))) {
+         pr_err("get_hook_mode: copy_to_user failed\n");
+@@ -953,6 +961,138 @@ out:
+ }
+ 
+ // IOCTL handlers mapping table
++/*
++ * Downstream ioctl translators.
++ *
++ * The community forks (SukiSU Ultra, ReSukiSU/BakaSU, ...) added their own
++ * commands on top of the shared 'K' protocol (1..25 is identical everywhere,
++ * including try-umount #18, whose struct layout matches).  Their managers
++ * issue those commands unconditionally and show an empty/odd UI (blank
++ * version, unknown hook type, no manager list) when the kernel answers
++ * -ENOTTY.  The handlers below answer them from what this driver really
++ * knows, with the downstream wire layout, so those managers keep working.
++ * Commands that would weaken the fixed manager policy are refused with
++ * -EOPNOTSUPP, never silently accepted.
++ *
++ * Nothing here changes the base protocol: official KernelSU managers never
++ * issue these numbers and keep using GET_INFO / uapi_version 7 as before.
++ */
++#define KSU_COMPAT_IOCTL_GET_FULL_VERSION _IOC(_IOC_READ, 'K', 100, 0)
++#define KSU_COMPAT_IOCTL_HOOK_TYPE _IOC(_IOC_READ, 'K', 101, 0)
++#define KSU_COMPAT_IOCTL_SET_SPOOF_VERSION _IOC(_IOC_WRITE, 'K', 102, 0)
++#define KSU_COMPAT_IOCTL_DYNAMIC_MANAGER _IOC(_IOC_READ | _IOC_WRITE, 'K', 103, 0)
++#define KSU_COMPAT_IOCTL_GET_MANAGERS _IOC(_IOC_READ | _IOC_WRITE, 'K', 105, 0)
++#define KSU_COMPAT_IOCTL_GET_KERNEL_PATCH_IMPL _IOC(_IOC_READ, 'K', 106, 0)
++
++#define KSU_COMPAT_FULL_VERSION_LEN 255
++#define KSU_COMPAT_DYNAMIC_MANAGER_OP_GET 1
++#define KSU_COMPAT_KERNEL_PATCH_NOT_FOUND 0
++
++struct ksu_compat_full_version_cmd {
++    char version_full[KSU_COMPAT_FULL_VERSION_LEN];
++};
++
++struct ksu_compat_hook_type_cmd {
++    char hook_type[32];
++};
++
++struct ksu_compat_dynamic_manager_cmd {
++    __u8 operation;
++    unsigned int size;
++    __u8 hash[64];
++};
++
++struct ksu_compat_manager_entry {
++    __u32 uid;
++    __u8 signature_index;
++} __attribute__((packed));
++
++struct ksu_compat_get_managers_cmd {
++    __u16 count; /* in: capacity of managers[], out: entries written */
++    __u16 total_count; /* out: crowned managers */
++    struct ksu_compat_manager_entry managers[];
++} __attribute__((packed));
++
++struct ksu_compat_kernel_patch_cmd {
++    __u8 type;
++};
++
++static int do_compat_get_full_version(void __user *arg)
++{
++    struct ksu_compat_full_version_cmd cmd = {0};
++
++    snprintf(cmd.version_full, sizeof(cmd.version_full), "%s-%u", KERNEL_SU_VERSION_TAG,
++             ksuver_override ? ksuver_override : (unsigned int)KERNEL_SU_VERSION);
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
++static int do_compat_hook_type(void __user *arg)
++{
++    struct ksu_compat_hook_type_cmd cmd = {0};
++
++    strscpy(cmd.hook_type, ksu_hook_mode_name(), sizeof(cmd.hook_type));
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
++// Uname spoofing here goes through SuSFS (set_uname), not through a manager
++// call, so the downstream "spoof version" request is refused explicitly.
++static int do_compat_set_spoof_version(void __user *arg)
++{
++    (void)arg;
++    return -EOPNOTSUPP;
++}
++
++// The manager list is fixed at build time (KSU_NEXT_MANAGER_LIST/_EXTRA) with a
++// hard cap of one crowned manager, so there is no dynamic signature to read or
++// write: GET reports "not configured", everything else is refused.
++static int do_compat_dynamic_manager(void __user *arg)
++{
++    struct ksu_compat_dynamic_manager_cmd cmd;
++
++    if (copy_from_user(&cmd, arg, sizeof(cmd)))
++        return -EFAULT;
++    if (cmd.operation != KSU_COMPAT_DYNAMIC_MANAGER_OP_GET)
++        return -EOPNOTSUPP;
++
++    memset(&cmd, 0, sizeof(cmd));
++    cmd.operation = KSU_COMPAT_DYNAMIC_MANAGER_OP_GET;
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
++static int do_compat_get_managers(void __user *arg)
++{
++    struct ksu_compat_get_managers_cmd hdr;
++    struct ksu_compat_manager_entry entry = {0};
++    uid_t appid = ksu_get_manager_appid();
++    __u16 total = ksu_is_manager_appid_valid() ? 1 : 0;
++    __u16 written = 0;
++
++    if (copy_from_user(&hdr, arg, sizeof(hdr)))
++        return -EFAULT;
++
++    if (total && hdr.count >= 1) {
++        entry.uid = appid; // owner (user 0) app uid == app id
++        entry.signature_index = 0; // single crowned manager, no per-signature slots
++        if (copy_to_user((char __user *)arg + sizeof(hdr), &entry, sizeof(entry)))
++            return -EFAULT;
++        written = 1;
++    }
++
++    hdr.count = written;
++    hdr.total_count = total;
++    return copy_to_user(arg, &hdr, sizeof(hdr)) ? -EFAULT : 0;
++}
++
++// KernelPatch (KPM) is not part of this driver
++static int do_compat_get_kernel_patch_impl(void __user *arg)
++{
++    struct ksu_compat_kernel_patch_cmd cmd = { .type = KSU_COMPAT_KERNEL_PATCH_NOT_FOUND };
++
++    return copy_to_user(arg, &cmd, sizeof(cmd)) ? -EFAULT : 0;
++}
++
+ // clang-format off
+ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+     {
+@@ -1137,6 +1277,42 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+         .handler = do_get_version_tag,
+         .perm_check = manager_or_root
+     },
++    {
++        .cmd = KSU_COMPAT_IOCTL_GET_FULL_VERSION,
++        .name = "COMPAT_GET_FULL_VERSION",
++        .handler = do_compat_get_full_version,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_HOOK_TYPE,
++        .name = "COMPAT_HOOK_TYPE",
++        .handler = do_compat_hook_type,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_SET_SPOOF_VERSION,
++        .name = "COMPAT_SET_SPOOF_VERSION",
++        .handler = do_compat_set_spoof_version,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_DYNAMIC_MANAGER,
++        .name = "COMPAT_DYNAMIC_MANAGER",
++        .handler = do_compat_dynamic_manager,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_GET_MANAGERS,
++        .name = "COMPAT_GET_MANAGERS",
++        .handler = do_compat_get_managers,
++        .perm_check = manager_or_root
++    },
++    {
++        .cmd = KSU_COMPAT_IOCTL_GET_KERNEL_PATCH_IMPL,
++        .name = "COMPAT_GET_KERNEL_PATCH_IMPL",
++        .handler = do_compat_get_kernel_patch_impl,
++        .perm_check = manager_or_root
++    },
+     {
+         .cmd = 0,
+         .name = NULL,
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index b759f699..1232abea 100644
+index b759f69..1232abe 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
 @@ -18,6 +18,7 @@
