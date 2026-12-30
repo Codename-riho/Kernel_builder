@@ -2589,9 +2589,6 @@ jobs:
       - name: "🧬 KPM: embed KernelPatch runtime ke Image (SukiSU-Nova)"
         if: matrix.ksu == 'ksu' && env.KSU_MANAGER == 'SukiSU-Nova+KPM'
         working-directory: ${{ env.WORK_DIR }}
-        env:
-          KP_REPO: ShirkNeko/SukiSU_KernelPatch_patch
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # CONFIG_KPM=y hanya membangun jembatan (sukisu_kpm_bridge) di sisi kernel.
@@ -2602,26 +2599,18 @@ jobs:
           [ -s "$IMG" ] || { echo "::error::Image tidak ditemukan: $IMG"; exit 1; }
           KP_DIR="${RUNNER_TEMP:-/tmp}/kp"; mkdir -p "$KP_DIR"
 
-          # Pilih release terbaru yang memuat kptools-linux dan kpimg-android
-          REL=$(curl -fsSL --retry 3 --retry-delay 2 \
-                  -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-                  "https://api.github.com/repos/${KP_REPO}/releases?per_page=20" \
-                | jq -r '[ .[] | select(.draft|not)
-                           | {tag: .tag_name,
-                              tools: ([.assets[] | select(.name=="kptools-linux")   | .browser_download_url] | first),
-                              img:   ([.assets[] | select(.name=="kpimg-android")   | .browser_download_url] | first)}
-                           | select(.tools and .img) ] | first // empty
-                         | "\(.tag) \(.tools) \(.img)"')
-          [ -n "$REL" ] || { echo "::error::Tidak ada release ${KP_REPO} yang memuat kptools-linux + kpimg-android"; exit 1; }
-          read -r KP_TAG KP_TOOLS_URL KP_IMG_URL <<< "$REL"
-          echo "🧬 KernelPatch: ${KP_REPO}@${KP_TAG}"
-          curl -fsSL --retry 3 --retry-delay 2 -o "$KP_DIR/kptools" "$KP_TOOLS_URL"
-          curl -fsSL --retry 3 --retry-delay 2 -o "$KP_DIR/kpimg"   "$KP_IMG_URL"
+          # Versi dikunci + checksum: ABI kpimg harus cocok dengan SukiSU-Nova (v2).
+          KP_TAG="0.14.0"
+          BASE="https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/$KP_TAG"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$KP_DIR/kptools" "$BASE/kptools-linux"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$KP_DIR/kpimg"   "$BASE/kpimg"
+          printf '%s  %s\n' \
+            a6b912ca964d35427d7fbcd87273abac604970e9746fa0613362be971f07259d "$KP_DIR/kptools" \
+            ab020f31ca1c058603917e46d8a6691fbce0dd5cdc135a9cd8dc780e89472716 "$KP_DIR/kpimg" \
+            | sha256sum -c -
           chmod +x "$KP_DIR/kptools"
-          sha256sum "$KP_DIR/kptools" "$KP_DIR/kpimg"
 
-          # Superkey acak: jalur KPM SukiSU memakai magic kernel-only, bukan superkey,
-          # tapi kptools mewajibkan nilainya.
+          # Superkey acak: jalur KPM SukiSU memakai magic kernel-only, bukan superkey.
           SKEY=$(openssl rand -hex 16)
           BEFORE=$(stat -c%s "$IMG")
           "$KP_DIR/kptools" -p -i "$IMG" -k "$KP_DIR/kpimg" -s "$SKEY" -o "$IMG.kp" \
