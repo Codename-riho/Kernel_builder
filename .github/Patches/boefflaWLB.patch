@@ -2,7 +2,6 @@
 # Credits for andip71 Because it creates boeflla wakelock blocker
 # v2.0.0 enhancements by Codename-riho (smart grace/cooldown, safe_mode, locking, restored hard wakeups)
 diff --git a/drivers/base/power/Makefile b/drivers/base/power/Makefile
-index 8fdd0073eeeb..37cd29dffd48 100644
 --- a/drivers/base/power/Makefile
 +++ b/drivers/base/power/Makefile
 @@ -5,5 +5,6 @@ obj-$(CONFIG_PM_TRACE_RTC)	+= trace.o
@@ -14,7 +13,6 @@ index 8fdd0073eeeb..37cd29dffd48 100644
  ccflags-$(CONFIG_DEBUG_DRIVER) := -DDEBUG
 diff --git a/drivers/base/power/boeffla_wl_blocker.c b/drivers/base/power/boeffla_wl_blocker.c
 new file mode 100644
-index 000000000000..000000000000
 --- /dev/null
 +++ b/drivers/base/power/boeffla_wl_blocker.c
 @@ -0,0 +1,397 @@
@@ -417,7 +415,6 @@ index 000000000000..000000000000
 +module_exit(boeffla_wl_blocker_exit);
 diff --git a/drivers/base/power/boeffla_wl_blocker.h b/drivers/base/power/boeffla_wl_blocker.h
 new file mode 100644
-index 000000000000..000000000000
 --- /dev/null
 +++ b/drivers/base/power/boeffla_wl_blocker.h
 @@ -0,0 +1,56 @@
@@ -478,7 +475,6 @@ index 000000000000..000000000000
 +
 +#endif /* _BOEFFLA_WL_BLOCKER_H */
 diff --git a/drivers/base/power/main.c b/drivers/base/power/main.c
-index b6e71fe59ed8..a713265b5606 100644
 --- a/drivers/base/power/main.c
 +++ b/drivers/base/power/main.c
 @@ -857,6 +857,10 @@ void dpm_resume_early(pm_message_t state)
@@ -493,7 +489,6 @@ index b6e71fe59ed8..a713265b5606 100644
  	mutex_lock(&dpm_list_mtx);
  	pm_transition = state;
 diff --git a/drivers/base/power/wakeup.c b/drivers/base/power/wakeup.c
-index eb64ea980a8f..000000000000 100644
 --- a/drivers/base/power/wakeup.c
 +++ b/drivers/base/power/wakeup.c
 @@ -27,6 +27,12 @@
@@ -509,7 +504,7 @@ index eb64ea980a8f..000000000000 100644
  #define list_for_each_entry_rcu_locked(pos, head, member) \
  	list_for_each_entry_rcu(pos, head, member, \
  		srcu_read_lock_held(&wakeup_srcu))
-@@ -611,22 +617,162 @@ static void wakeup_source_activate(struct wakeup_source *ws)
+@@ -611,23 +617,163 @@ static void wakeup_source_activate(struct wakeup_source *ws)
  	trace_wakeup_source_activate(ws->name, cec);
  }
  
@@ -648,6 +643,7 @@ index eb64ea980a8f..000000000000 100644
  /**
   * wakeup_source_report_event - Report wakeup event using the given source.
   * @ws: Wakeup source to report the event for.
+  * @hard: If set, abort suspends in progress and wake up from suspend-to-idle.
   */
  static void wakeup_source_report_event(struct wakeup_source *ws, bool hard)
  {
@@ -693,7 +689,6 @@ index eb64ea980a8f..000000000000 100644
  		} else if (!active &&
  			   (!last_activity_ws ||
 diff --git a/kernel/power/Kconfig b/kernel/power/Kconfig
-index a12779650f15..96338c192c10 100644
 --- a/kernel/power/Kconfig
 +++ b/kernel/power/Kconfig
 @@ -331,3 +331,9 @@ config ENERGY_MODEL
