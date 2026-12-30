@@ -1753,6 +1753,7 @@ jobs:
             printf '%s\n' \
               'KBUILD_CFLAGS += $(call cc-disable-warning,default-const-init-unsafe)' \
               'KBUILD_CFLAGS += $(call cc-disable-warning,uninitialized-const-pointer)' \
+              'KBUILD_CFLAGS += $(call cc-disable-warning,unsequenced-volatile)' \
               'KBUILD_CFLAGS += -Wno-implicit-function-declaration' \
               'KBUILD_CFLAGS += -Wno-sometimes-uninitialized' >> Makefile
           else
