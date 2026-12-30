@@ -1756,6 +1756,8 @@ jobs:
               'KBUILD_CFLAGS += $(call cc-disable-warning,unsequenced-volatile)' \
               'KBUILD_CFLAGS += -Wno-implicit-function-declaration' \
               'KBUILD_CFLAGS += -Wno-sometimes-uninitialized' >> Makefile
+            # Host tools (modpost.c) dikompilasi gcc Ubuntu
+            echo 'KBUILD_HOSTCFLAGS += -Wno-discarded-qualifiers' >> Makefile
           else
             echo 'KBUILD_CFLAGS += -Wno-implicit-function-declaration' >> Makefile
           fi
