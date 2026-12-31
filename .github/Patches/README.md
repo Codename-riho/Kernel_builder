@@ -10,6 +10,7 @@ Patch files in this directory are build inputs. Before changing or removing one,
 | `rtmutex/rtmutex-remove-waiter-use-waiter-task-cve-2026-43499.patch` | Upstream Linux stable fix; patch title identifies CVE-2026-43499 | Main GKI/CLO, GKICA, and Gemink build workflows. |
 | `ksun-add-more-managers-support-cryomod.patch` | KernelSU-Next multi-manager base, customized for Cryo (trusts KSUN, pershoot, KowSU, MamboSU, KernelSU, ReSukiSU, SukiSU-Nova, FinaSU; downstream ioctl compat incl. dynamic manager hand-over, signature-priority crowning with negative cache, hard cap of one manager) | KSU manager setup in all three build workflows. |
 | `ksu-official-multi-manager.patch` | KernelSU Official multi-manager support, maintained in this repository | KSU manager setup in all three build workflows. | 
+| `zram-lz4kd.patch` | LZ4KD encoder/decoder and crypto wrapper ported from `topnotchfreaks/kernel_msm-5.15` branch `zepharo`; verified to apply to both the `google` and `codelinaro` bases | Gemink build workflow (ZRAM/ZSMALLOC built in, default compressor lz4kd). |
 | `ds28e16-halt-after-3-reset-failures.patch` | Local DS28E16 reset handling change | Not referenced by the current build workflows. Confirm its intended source and target before wiring it into a build. |
 
 ## Maintenance
