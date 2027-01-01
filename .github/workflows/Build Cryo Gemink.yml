@@ -81,6 +81,11 @@ on:
         required: false
         type: string
         default: ""
+      release_suffix:
+        description: "Suffix custom nama kernel untuk release berikutnya (contoh: R5). Kosong = tanpa suffix custom."
+        required: false
+        type: string
+        default: ""
       tickRate:
         description: "Kernel tick rate (Hz)"
         required: true
@@ -150,13 +155,13 @@ jobs:
           (inputs.kernel_variant == 'noksu-gki' || inputs.kernel_variant == 'noksu-clo' || inputs.kernel_variant == 'noksu-all') && '["noksu"]' ||
           '["ksu","noksu"]' ) }}
     env:
-      KERNEL_TAG: ${{ matrix.base == 'gki' && 'GKI' || 'CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
+      KERNEL_TAG: gemink${{ inputs.release_suffix != '' && format('-{0}', replace(replace(inputs.release_suffix, ' ', '-'), '/', '-')) || '' }}${{ matrix.base == 'gki' && '-GKI' || '-CLO' }}${{ matrix.ksu == 'noksu' && '-NoKSU' || '' }}
       KERNEL_LOC_DIR: common_${{ matrix.base }}${{ matrix.ksu == 'noksu' && '_noksu' || '' }}
       KERNEL_NAME: ${{ matrix.base == 'gki' && 'common' || 'clo' }}
       KERNEL_REPO: https://github.com/Codename-riho/Kernel_builder.git
       KERNEL_BRANCH: ${{ matrix.base == 'gki' && 'google' || 'codelinaro' }}
       DEFCONFIG_NAME: gki_defconfig
-      LOCAL_VERSION: ${{ matrix.base == 'gki' && '-Cryo-GKI' || '-Cryo-CLO' }}
+      LOCAL_VERSION: -Cryo-gemink${{ inputs.release_suffix != '' && format('-{0}', replace(replace(inputs.release_suffix, ' ', '-'), '/', '-')) || '' }}
       OUTPUT_NAME: Image.${{ matrix.base }}.${{ matrix.ksu }}
       WORK_DIR: ${{ github.workspace }}
       
@@ -3284,7 +3289,7 @@ jobs:
 
           # Create ZIP
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
-          ZIP_NAME="CryoKernel_AK3-${DATE_WIB}.zip"
+          ZIP_NAME="CryoKernel_AK3-gemink${{ inputs.release_suffix != '' && format('-{0}', replace(replace(inputs.release_suffix, ' ', '-'), '/', '-')) || '' }}-${DATE_WIB}.zip"
           cd AnyKernel3
           # anykernel.sh aborts unless SHA256SUMS covers the selected image
           sha256sum Image.* > SHA256SUMS
@@ -3300,7 +3305,7 @@ jobs:
         if: needs.build-kernels.result == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: CryoKernel-AK3-${{ steps.package.outputs.date_wib }}
+          name: CryoKernel-AK3-gemink${{ inputs.release_suffix != '' && format('-{0}', replace(replace(inputs.release_suffix, ' ', '-'), '/', '-')) || '' }}-${{ steps.package.outputs.date_wib }}
           path: ${{ env.ZIP_NAME }}
           archive: false
           retention-days: 30
