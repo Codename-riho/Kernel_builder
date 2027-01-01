@@ -1,0 +1,191 @@
+From e5b46cc579fa17b96351031d94b9547df8bf01dc Mon Sep 17 00:00:00 2001
+From: Codename-riho <186273539+Codename-riho@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 07:14:33 +0700
+Subject: [PATCH] power: supply: nopmi: add Cryo thermal charging guard
+
+Topaz charges through the NOPMI stack (bq2589x main charger, SC8551 or
+LN8000 charge pump, pd_policy_manager, nopmi_chg_jeita). Add a simple
+battery protection rule on top of the stock JEITA logic:
+
+- pd_policy_manager: disable the charge pump from 43.0 degC (was 48.0),
+  release at 41.0 degC (existing JEITA_HYSTERESIS), and request a 5V/3A
+  contract instead of 9V/2A when leaving charge pump mode because of
+  heat, also after the PD charging policy reset.
+- pd_policy_manager: lower the charge pump battery loop limit from 4460
+  to 4450 mV.
+- nopmi_chg_jeita: from 43 degC (release at 41 degC) limit the battery
+  CV to 3900 mV. If the battery is already above that, pause charging
+  and keep the CV, the same way nopmi_chg_jeita_prevent_battery_ovp()
+  does, so the charger IC never sees a CV below the battery voltage
+  (battery OVP fault). Outside the hot range cap the main charger CV to
+  4450 mV (this also caps the 4470/4480 FFC values); while the charge
+  pump drives the charge the stock placeholder CV is left alone.
+
+Not compile-tested and not tested on hardware.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/nopmi_chg_jeita.c   | 49 ++++++++++++++++++++++++
+ drivers/power/supply/pd_policy_manager.c | 29 ++++++++++++--
+ 2 files changed, 75 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/power/supply/nopmi_chg_jeita.c b/drivers/power/supply/nopmi_chg_jeita.c
+index cb25ebc..7e9d89b 100644
+--- a/drivers/power/supply/nopmi_chg_jeita.c
++++ b/drivers/power/supply/nopmi_chg_jeita.c
+@@ -283,6 +283,53 @@ static void nopmi_chg_jeita_prevent_battery_ovp(struct nopmi_chg_jeita_st *nopmi
+ 	}
+ }
+ 
++/*
++ * Cryo thermal guard for the battery constant voltage (battery_temp is in
++ * degC here). At CRYO_HOT_ENTER_C or above the CV is limited to
++ * CRYO_HOT_CV_MV (or charging is paused while the battery is still above
++ * that voltage) until the battery cools down to CRYO_HOT_EXIT_C. Otherwise
++ * the CV is limited to CRYO_NORMAL_CV_MV, except while the charge pump drives
++ * the charge: then the main charger CV is only a placeholder (4608) and the
++ * real limit is the charge pump loop in pd_policy_manager.c.
++ */
++#define CRYO_HOT_ENTER_C	43
++#define CRYO_HOT_EXIT_C		41
++#define CRYO_HOT_CV_MV		3900
++#define CRYO_NORMAL_CV_MV	4450
++
++static void nopmi_chg_jeita_cryo_cv_guard(struct nopmi_chg_jeita_st *nopmi_chg_jeita,
++		struct sw_jeita_data *sw_jeita, int cp_charging_enabled)
++{
++	static bool hot;
++
++	if (nopmi_chg_jeita->battery_temp >= CRYO_HOT_ENTER_C)
++		hot = true;
++	else if (nopmi_chg_jeita->battery_temp <= CRYO_HOT_EXIT_C)
++		hot = false;
++
++	if (hot) {
++		int vbat = batt_nopmi_chg_jeita_get_batt_voltage(nopmi_chg_jeita);
++
++		/*
++		 * Same rule as nopmi_chg_jeita_prevent_battery_ovp(): never drop
++		 * the CV below the battery voltage while charging, the charger
++		 * IC reports a battery OVP fault (seen as a reboot). Pause
++		 * charging instead and keep the CV, until the battery has
++		 * discharged below the hot CV.
++		 */
++		if (vbat < 0 || vbat >= CRYO_HOT_CV_MV + 10) {
++			pr_info("[CRYO] hot: vbat %d above %d, pause charging\n",
++				vbat, CRYO_HOT_CV_MV);
++			sw_jeita->charging = false;
++		} else if (sw_jeita->cv > CRYO_HOT_CV_MV) {
++			pr_info("[CRYO] hot: cv %d -> %d\n", sw_jeita->cv, CRYO_HOT_CV_MV);
++			sw_jeita->cv = CRYO_HOT_CV_MV;
++		}
++	} else if (!cp_charging_enabled && sw_jeita->cv > CRYO_NORMAL_CV_MV) {
++		sw_jeita->cv = CRYO_NORMAL_CV_MV;
++	}
++}
++
+ static void nopmi_chg_handle_jeita_current(struct nopmi_chg_jeita_st *nopmi_chg_jeita)
+ {
+ 	int ret = 0;
+@@ -547,6 +594,8 @@ static void nopmi_chg_handle_jeita_current(struct nopmi_chg_jeita_st *nopmi_chg_
+ 		}
+ 	}
+ 
++	nopmi_chg_jeita_cryo_cv_guard(nopmi_chg_jeita, sw_jeita, cp_charging_enabled);
++
+ 	if(nopmi_chg_jeita->fv_votable) {
+ 		chg1_cv =  get_effective_result(nopmi_chg_jeita->fv_votable);
+ 	} else {
+diff --git a/drivers/power/supply/pd_policy_manager.c b/drivers/power/supply/pd_policy_manager.c
+index 47d9a98..b79c44b 100644
+--- a/drivers/power/supply/pd_policy_manager.c
++++ b/drivers/power/supply/pd_policy_manager.c
+@@ -64,7 +64,7 @@ extern void *charger_ipc_log_context;
+ #define PD_SRC_PDO_TYPE_VARIABLE	2
+ #define PD_SRC_PDO_TYPE_AUGMENTED	3
+ 
+-#define BATT_MAX_CHG_VOLT		4460 //new requirement from xiaomi hw, CP should config 4460
++#define BATT_MAX_CHG_VOLT		4450 /* Cryo: 4.45V normal charge limit (stock: 4460) */
+ #define BATT_FAST_CHG_CURR		5980
+ #define	BUS_OVP_THRESHOLD		12000
+ #define	BUS_OVP_ALARM_THRESHOLD		9500
+@@ -78,7 +78,17 @@ extern void *charger_ipc_log_context;
+ #define PM_WORK_RUN_INTERVAL	300
+ 
+ /* jeita related */
+-#define JEITA_WARM_DISABLE_CP_THR	480
++/*
++ * Cryo thermal guard (temperatures in 0.1 degC, as reported by the bms psy).
++ * At CRYO_HOT_TEMP_THR or above the charge pump is switched off and the
++ * adapter is asked for a 5V contract. The existing JEITA_HYSTERESIS (2 degC)
++ * applies when leaving the hot state. nopmi_chg_jeita.c clamps the battery
++ * CV to 3.9V over the same range.
++ */
++#define CRYO_HOT_TEMP_THR		430
++#define CRYO_HOT_INPUT_MV		5000
++#define CRYO_HOT_INPUT_MA		3000
++#define JEITA_WARM_DISABLE_CP_THR	CRYO_HOT_TEMP_THR
+ #define JEITA_COOL_DISABLE_CP_THR	100
+ #define JEITA_BYPASS_WARM_DISABLE_CP_THR	480
+ #define JEITA_BYPASS_COOL_DISABLE_CP_THR	100
+@@ -498,6 +508,9 @@ static int pd_get_batt_current_thermal_level(struct usbpd_pm *pdpm, int *level)
+ 	return rc;
+ }
+ 
++/* set while the warm (Cryo hot) JEITA trigger is latched */
++static bool cryo_hot;
++
+ /* determine whether to disable cp according to jeita status */
+ static bool pd_disable_cp_by_jeita_status(struct usbpd_pm *pdpm)
+ {
+@@ -539,14 +552,17 @@ static bool pd_disable_cp_by_jeita_status(struct usbpd_pm *pdpm)
+ 
+ 	if (batt_temp >= warm_thres && !pdpm->jeita_triggered) {
+ 		pdpm->jeita_triggered = true;
++		cryo_hot = true;
+ 		return true;
+ 	} else if (batt_temp <= cool_thres && !pdpm->jeita_triggered) {
+ 		pdpm->jeita_triggered = true;
++		cryo_hot = false;
+ 		return true;
+ 	} else if ((batt_temp <= (warm_thres - JEITA_HYSTERESIS))
+ 			&& (batt_temp >= (cool_thres + JEITA_HYSTERESIS))
+ 			&& pdpm->jeita_triggered) {
+ 		pdpm->jeita_triggered = false;
++		cryo_hot = false;
+ 		return false;
+ 	} else {
+ 		return pdpm->jeita_triggered;
+@@ -1554,7 +1570,10 @@ static int usbpd_pm_sm(struct usbpd_pm *pdpm)
+ 		/* } */
+ 		/* else */
+ 		{
+-			usbpd_select_pdo(pdpm,9000,2000); // 9V-2A
++			if (cryo_hot)
++				usbpd_select_pdo(pdpm, CRYO_HOT_INPUT_MV, CRYO_HOT_INPUT_MA);
++			else
++				usbpd_select_pdo(pdpm,9000,2000); // 9V-2A
+ 		}
+ 
+ 		if (pdpm->fcc_votable) {
+@@ -1589,6 +1608,9 @@ static int usbpd_pm_sm(struct usbpd_pm *pdpm)
+ 			}
+ 			else{
+ 				usbpd_pps_enable_charging(pdpm,false,5000,3000);
++				/* resetting the PD policy must not undo the hot 5V contract */
++				if (cryo_hot)
++					usbpd_select_pdo(pdpm, CRYO_HOT_INPUT_MV, CRYO_HOT_INPUT_MA);
+ 			}
+ 			rc = 1;
+ 		}
+@@ -1642,6 +1664,7 @@ static void usbpd_pm_disconnect(struct usbpd_pm *pdpm)
+ 	pdpm->pps_supported = false;
+ 	pdpm->apdo_selected_pdo = 0;
+ 	pdpm->jeita_triggered = false;
++	cryo_hot = false;
+ 	pdpm->is_temp_out_fc2_range = false;
+ 
+ 	if (pdpm->fcc_votable) {
+-- 
+2.43.0
+
