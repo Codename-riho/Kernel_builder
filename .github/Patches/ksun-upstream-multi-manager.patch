@@ -36,10 +36,10 @@ The pershoot patch is unchanged and remains the one for dev-susfs.
  kernel/supercall/dispatch.c       | 496 +++++++++++++++++++++++++++-
  kernel/supercall/supercall.c      |  51 ++-
  kernel/supercall/supercall.h      |   2 +
- kernel/hook/syscall_hook_manager.c |   8 +++
+ kernel/hook/syscall_hook_manager.c |   9 +++
  kernel/hook/syscall_hook_manager.h |   1 +
  uapi/supercall.h                 |   4 +++
- 13 files changed, 1723 insertions(+), 70 deletions(-)
+ 13 files changed, 1724 insertions(+), 70 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
 index 17febd0..d300568 100644
@@ -1537,8 +1537,7 @@ diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manag
 index 4c7bb1a..5e7f193 100644
 --- a/kernel/hook/syscall_hook_manager.c
 +++ b/kernel/hook/syscall_hook_manager.c
-@@ -235,1 +235,9 @@
- #endif
+@@ -237,1 +237,10 @@
 +bool ksu_syscall_hook_manager_ready(void)
 +{
 +#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
@@ -1547,6 +1546,8 @@ index 4c7bb1a..5e7f193 100644
 +    return false;
 +#endif
 +}
++
+ void __init ksu_syscall_hook_manager_init(void)
 diff --git a/kernel/hook/syscall_hook_manager.h b/kernel/hook/syscall_hook_manager.h
 index 76d01af..07e350c 100644
 --- a/kernel/hook/syscall_hook_manager.h

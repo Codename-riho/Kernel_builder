@@ -86,10 +86,10 @@ Refinements (Cryo, 2026):
  kernel/supercall/dispatch.c       | 498 ++++++++++++++++++++++++++++-
  kernel/supercall/supercall.c      |  50 +++-
  kernel/supercall/supercall.h      |   2 +
- kernel/hook/syscall_hook_manager.c |   8 +++
+ kernel/hook/syscall_hook_manager.c |   9 +++
  kernel/hook/syscall_hook_manager.h |   1 +
  uapi/supercall.h                 |   4 +++
- 13 files changed, 1684 insertions(+), 73 deletions(-)
+ 13 files changed, 1685 insertions(+), 73 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
 index a3e588e..e9ecdf8 100644
@@ -1547,8 +1547,7 @@ diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manag
 index 4c7bb1a..5e7f193 100644
 --- a/kernel/hook/syscall_hook_manager.c
 +++ b/kernel/hook/syscall_hook_manager.c
-@@ -235,1 +235,9 @@
- #endif
+@@ -241,1 +241,10 @@
 +bool ksu_syscall_hook_manager_ready(void)
 +{
 +#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
@@ -1557,6 +1556,8 @@ index 4c7bb1a..5e7f193 100644
 +    return false;
 +#endif
 +}
++
+ void __init ksu_syscall_hook_manager_init(void)
 diff --git a/kernel/hook/syscall_hook_manager.h b/kernel/hook/syscall_hook_manager.h
 index 76d01af..07e350c 100644
 --- a/kernel/hook/syscall_hook_manager.h
