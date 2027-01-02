@@ -137,11 +137,11 @@ on:
         options:
           - "reflex + vorpal"
           - "none"
-      zramLz4kd:
-        description: "ZRAM lz4kd: ZRAM+ZSMALLOC built-in, kompresor default lz4kd (eksperimental; ROM yang memuat zram.ko dari system_dlkm bisa bentrok)"
+      lz4kdCompressor:
+        description: "Daftarkan kompresor lz4kd (CRYPTO_LZ4KD built-in). ZRAM tetap modul bawaan ROM; pilih lewat /sys/block/zram0/comp_algorithm"
         required: false
         type: boolean
-        default: false
+        default: true
 
 jobs:
   build-kernels:
@@ -538,8 +538,8 @@ jobs:
             "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/gki_ptrace.patch" \
             "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/boefflaWLB.patch")
 
-          if [ "${{ inputs.zramLz4kd }}" = "true" ]; then
-            apply_patch "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/zram-lz4kd.patch"
+          if [ "${{ inputs.lz4kdCompressor }}" = "true" ]; then
+            apply_patch "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/crypto-lz4kd.patch"
           fi
             
           # Use scripts/config for safe config manipulation
@@ -583,14 +583,11 @@ jobs:
           # Remove duplicate lines safely
           sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
 
-          # Opsional: zram lz4kd (ZRAM dan ZSMALLOC built-in, karena hanya Image yang dibuild)
-          if [ "${{ inputs.zramLz4kd }}" = "true" ]; then
-            scripts/config --file "$CONFIG_FILE" \
-              -e CONFIG_ZSMALLOC \
-              -e CONFIG_ZRAM \
-              -e CONFIG_CRYPTO_LZ4KD \
-              -e CONFIG_ZRAM_DEF_COMP_LZ4KD \
-              -d CONFIG_ZRAM_DEF_COMP_LZ4
+          # Opsional: kompresor lz4kd. Hanya algoritma crypto-nya yang built-in; ZRAM dan
+          # ZSMALLOC tetap modul bawaan ROM (zram.ko menerima algoritma crypto apa pun
+          # lewat crypto_has_comp), jadi jalur boot ZRAM tidak berubah.
+          if [ "${{ inputs.lz4kdCompressor }}" = "true" ]; then
+            scripts/config --file "$CONFIG_FILE" -e CONFIG_CRYPTO_LZ4KD
           fi
 
 
@@ -2795,7 +2792,7 @@ jobs:
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
           
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 ${{ inputs.zramLz4kd && 'CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD' || 'CONFIG_ZRAM_DEF_COMP_LZ4' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2839,7 +2836,7 @@ jobs:
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 ${{ inputs.zramLz4kd && 'CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD' || 'CONFIG_ZRAM_DEF_COMP_LZ4' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2870,9 +2867,9 @@ jobs:
 
           # Diagnosa ZRAM/LZ4: hanya dicetak kalau LZ4 tidak aktif
           case "$ENABLED" in
-            *" CONFIG_ZRAM_DEF_COMP_LZ4KD "*|*" CONFIG_ZRAM_DEF_COMP_LZ4 "*) ;;
+            *" CONFIG_ZRAM_DEF_COMP_LZ4 "*) ;;
             *)
-              echo "::group::Diagnosa ZRAM/LZ4KD"
+              echo "::group::Diagnosa ZRAM/LZ4"
               echo "== ZRAM/LZ4 di .config"
               grep -nE 'CONFIG_ZRAM([= ]|_DEF)|CONFIG_ZSMALLOC|CONFIG_CRYPTO_LZ4' out/.config || echo "(tidak ada entri ZRAM/LZ4 sama sekali)"
               echo "== Kconfig zram"
