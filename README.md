@@ -35,12 +35,17 @@ Workflows live in [`.github/workflows`](.github/workflows):
 
 | Workflow | Purpose |
 | --- | --- |
-| `Build Cryo.yml` | Main GKI / CLO build matrix with KSU / No-KSU variants |
-| `Build Cryo GKICA.yml` | GKICA build with KSU / No-KSU variants |
-| `Build Cryo Gemink.yml` | Gemink GKICA build, including optional Reflex + Vorpal governors |
+| `Build Cryo.yml` | Main GKI / CLO daily build matrix (`CryoDaily` / `CryoCI-<manager>`, 300 Hz, default manager `KSUN-SUSFS`) |
+| `Build Cryo GKICA.yml` | GKICA build (`CryoGKICA`, 250 Hz, default manager `BakaSU`) with KSU / No-KSU variants |
+| `Build Cryo Gemink.yml` | Gemink build (`CryoGemink`, default manager `BakaSU`), including configurable tick rate, optimization, LTO, Kprofiles, optional Reflex + Vorpal governors, and `CONFIG_CRYPTO_LZ4KD` |
+| `Build Test.yml` | Experimental/testing GKI / CLO build matrix (`CryoTest`) |
 | `Mirror-SUSFS.yml` | Scheduled and manual SUSFS mirror sync (force-updates the mirror branch) |
 | `Upstream_kernel_source.yml` | Manually sync kernel source using merge, mirror, or fresh mode |
 | `backup source.yml` | Manually mirror the GKICA branch to GitLab |
+
+- **AnyKernel3 verification:** the installer script checks `SHA256SUMS` for the selected kernel image before flashing.
+- **No-KSU / wakelock tuning:** `CONFIG_KALLSYMS_ALL` is disabled on No-KSU variants, and `CONFIG_PM_WAKELOCKS_LIMIT` is set to `1000`.
+- **KowSU + SUSFS:** dropped; selecting `KowSU` disables SUSFS with a warning.
 
 > Workflow file names can change over time. The **Actions** tab always shows the current list.
 
@@ -94,8 +99,8 @@ This project stands on the work of many others. Thank you to everyone below.
 
 **Root and manager**
 - [KernelSU](https://github.com/tiann/KernelSU) (tiann) and [KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next), the base of this project, which also has a great many variants
-- [pershoot/KernelSU-Next](https://github.com/pershoot/KernelSU-Next) KernelSU-Next fork used as a manager variant
-- [Baka-SU/BakaSU](https://github.com/Baka-SU/BakaSU) manager variant (default)
+- [pershoot/KernelSU-Next](https://github.com/pershoot/KernelSU-Next) KernelSU-Next fork used as a manager variant (`KSUN-SUSFS`, default in `Build Cryo.yml`)
+- [Baka-SU/BakaSU](https://github.com/Baka-SU/BakaSU) manager variant (default in `Build Cryo GKICA.yml`, `Build Cryo Gemink.yml`, and `Build Test.yml`)
 - [SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) manager variant, including KPM
 - [susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) (simonpunk) SUSFS feature
 

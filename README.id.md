@@ -35,12 +35,17 @@ Workflow berada di [`.github/workflows`](.github/workflows):
 
 | Workflow | Fungsi |
 | --- | --- |
-| `Build Cryo.yml` | Matriks build GKI / CLO dengan varian KSU / Tanpa KSU |
-| `Build Cryo GKICA.yml` | Build GKICA dengan varian KSU / Tanpa KSU |
-| `Build Cryo Gemink.yml` | Build Gemink GKICA, termasuk governor Reflex + Vorpal opsional |
+| `Build Cryo.yml` | Matriks build harian GKI / CLO (`CryoDaily` / `CryoCI-<manager>`, 300 Hz, manager default `KSUN-SUSFS`) |
+| `Build Cryo GKICA.yml` | Build GKICA (`CryoGKICA`, 250 Hz, manager default `BakaSU`) dengan varian KSU / Tanpa KSU |
+| `Build Cryo Gemink.yml` | Build Gemink (`CryoGemink`, manager default `BakaSU`), termasuk opsi tick rate, optimisasi compiler, LTO, Kprofiles, governor Reflex + Vorpal opsional, dan `CONFIG_CRYPTO_LZ4KD` |
+| `Build Test.yml` | Matriks build uji coba GKI / CLO (`CryoTest`) |
 | `Mirror-SUSFS.yml` | Sinkronisasi mirror SUSFS terjadwal dan manual (memperbarui paksa branch mirror) |
 | `Upstream_kernel_source.yml` | Sinkronisasi source kernel manual dengan mode merge, mirror, atau fresh |
 | `backup source.yml` | Mirror branch GKICA ke GitLab secara manual |
+
+- **Verifikasi AnyKernel3:** skrip installer memeriksa `SHA256SUMS` untuk image kernel yang dipilih sebelum melakukan flash.
+- **Penyesuaian No-KSU & wakelock:** `CONFIG_KALLSYMS_ALL` dinonaktifkan pada varian No-KSU, dan `CONFIG_PM_WAKELOCKS_LIMIT` dinaikkan ke `1000`.
+- **KowSU + SUSFS:** dihentikan; memilih `KowSU` akan menonaktifkan SUSFS disertai peringatan.
 
 > Nama file workflow bisa berubah. Tab **Actions** selalu menampilkan daftar terbaru.
 
@@ -94,8 +99,8 @@ Proyek ini berdiri di atas karya banyak pihak. Terima kasih kepada semua yang te
 
 **Root dan manager**
 - [KernelSU](https://github.com/tiann/KernelSU) (tiann) dan [KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next), dasar proyek ini, yang juga memiliki banyak sekali varian
-- [pershoot/KernelSU-Next](https://github.com/pershoot/KernelSU-Next) fork KernelSU-Next yang dipakai sebagai varian manager
-- [Baka-SU/BakaSU](https://github.com/Baka-SU/BakaSU) varian manager (default)
+- [pershoot/KernelSU-Next](https://github.com/pershoot/KernelSU-Next) fork KernelSU-Next yang dipakai sebagai varian manager (`KSUN-SUSFS`, default di `Build Cryo.yml`)
+- [Baka-SU/BakaSU](https://github.com/Baka-SU/BakaSU) varian manager (default di `Build Cryo GKICA.yml`, `Build Cryo Gemink.yml`, dan `Build Test.yml`)
 - [SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) varian manager, termasuk KPM
 - [susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) (simonpunk) fitur SUSFS
 

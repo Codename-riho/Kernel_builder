@@ -487,7 +487,6 @@ jobs:
           scripts/config --file "$CONFIG_FILE" \
             -e CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE \
             -e CONFIG_KALLSYMS \
-            -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
             -d CONFIG_TCP_CONG_BIC \
             -d CONFIG_TCP_CONG_HTCP \
@@ -502,7 +501,7 @@ jobs:
             -e CONFIG_TMPFS_POSIX_ACL \
             -e CONFIG_WQ_POWER_EFFICIENT_DEFAULT \
             -e CONFIG_PM_WAKELOCKS \
-            --set-val CONFIG_PM_WAKELOCKS_LIMIT 100 \
+            --set-val CONFIG_PM_WAKELOCKS_LIMIT 1000 \
             -e CONFIG_PM_WAKELOCKS_GC \
             -e CONFIG_SUSPEND \
             -e CONFIG_SUSPEND_FREEZER \
@@ -520,10 +519,14 @@ jobs:
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
             -e CONFIG_HZ_250 \
-            -e CONFIG_KPROFILES 
-          
-          # Remove duplicate lines safely
-          sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
+            -e CONFIG_KPROFILES
+
+          # CONFIG_KALLSYMS_ALL hanya diperlukan untuk varian KSU/KPM; rampingkan varian NoKSU
+          if [ "${{ matrix.ksu }}" = "ksu" ]; then
+            scripts/config --file "$CONFIG_FILE" -e CONFIG_KALLSYMS_ALL
+          else
+            scripts/config --file "$CONFIG_FILE" -d CONFIG_KALLSYMS_ALL
+          fi
 
 
           #Petakan konfigurasi otomatis untuk shuedule
@@ -1100,10 +1103,10 @@ jobs:
               NEED_SUSFS_PATCH=0
               ;;
             KowSU)
-             REPO="KOWX712/KernelSU"
-             SETUP_BRANCH=master
-             DEFAULT_REF=master
-             NEED_SUSFS_PATCH=1   # SUSFS lewat patch khusus KowSU (kowsu-susfs)
+              REPO="KOWX712/KernelSU"
+              SETUP_BRANCH=master
+              DEFAULT_REF=master
+              NEED_SUSFS_PATCH=0   # Dukungan patch kowsu-susfs telah dihapus dari repo
               ;;
             SukiSU-Nova+KPM)
               REPO="SukiSU-Nova/SukiSU-Nova"   # sebelumnya SukiSU-Ultra/SukiSU-Ultra
@@ -1224,40 +1227,9 @@ jobs:
           if [ "${SUSFS_SUPPORT:-false}" != "true" ]; then
             echo "ℹ️ SUSFS nonaktif, patch SUSFS manager dilewati."
           elif [ "$KSU_MANAGER" = "KowSU" ]; then
-            # KowSU tidak cocok dengan 10_enable_susfs_for_ksu.patch upstream (sucompat/supercall
-            # sudah diubah, dan hook syscall-table diganti hook manual SUSFS). Pakai patch KowSU
-            # yang sudah di-merge. Dicoba dari yang terbaru ke yang lama; yang pertama cocok dipakai.
-            #   kowsu-susfs-9c3618d: dibuat terhadap KowSU master 9c3618d (2026-11-29)
-            #   kowsu-susfs-44758e1: dibuat terhadap KowSU 44758e1 (lebih lama)
-            KOWSU_PATCH_BASE="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/kowsu-susfs"
-            KOWSU_PATCH_NAMES="kowsu-susfs-9c3618d.patch kowsu-susfs-44758e1.patch"
-            KOWSU_DONE=0
-            for KOWSU_NAME in $KOWSU_PATCH_NAMES; do
-              KOWSU_PATCH_URL="$KOWSU_PATCH_BASE/$KOWSU_NAME"
-              KOWSU_PATCH="$TMPD/$KOWSU_NAME"
-              curl -fsSL --retry 3 --retry-delay 2 -o "$KOWSU_PATCH" "$KOWSU_PATCH_URL" && [ -s "$KOWSU_PATCH" ] \
-                || die "Gagal unduh patch KowSU+SUSFS: $KOWSU_PATCH_URL"
-              if patch -d "$KSU_ROOT" -p1 -R --batch --dry-run -s -f < "$KOWSU_PATCH" >/dev/null 2>&1; then
-                echo "✅ Patch SUSFS sudah terpasang di KowSU ($KOWSU_NAME)"
-                KOWSU_DONE=1
-                break
-              elif patch -d "$KSU_ROOT" -p1 --forward --batch --dry-run < "$KOWSU_PATCH" >"$TMPD/kowsu-dry.log" 2>&1; then
-                patch -d "$KSU_ROOT" -p1 --forward --batch -s --no-backup-if-mismatch < "$KOWSU_PATCH" \
-                  || die "Patch KowSU+SUSFS ($KOWSU_NAME) gagal saat diterapkan"
-                echo "✅ Patch SUSFS berhasil dipasang di KowSU ($KOWSU_NAME)"
-                grep -qi "fuzz" "$TMPD/kowsu-dry.log" && echo "::warning::Patch KowSU+SUSFS ($KOWSU_NAME) diterapkan dengan fuzz; periksa hasilnya."
-                KOWSU_DONE=1
-                break
-              else
-                echo "ℹ️ $KOWSU_NAME tidak cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}, mencoba patch berikutnya..."
-              fi
-            done
-            if [ "$KOWSU_DONE" != 1 ]; then
-              cat "$TMPD/kowsu-dry.log"
-              echo "::warning::Tidak ada patch KowSU+SUSFS ($KOWSU_PATCH_NAMES) yang cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}. SUSFS dinonaktifkan untuk build ini."
-              SUSFS_SUPPORT=false
-              echo "SUSFS_SUPPORT=false" >> "$GITHUB_ENV"
-            fi
+            echo "::warning::Dukungan KowSU + SUSFS telah dihentikan (patch kowsu-susfs dihapus). SUSFS dinonaktifkan untuk build ini."
+            SUSFS_SUPPORT=false
+            echo "SUSFS_SUPPORT=false" >> "$GITHUB_ENV"
           elif [ "${NEED_SUSFS_PATCH:-0}" != 1 ]; then
             echo "✅ $KSU_MANAGER sudah memakai SUSFS bawaan. Patch manual dilewati."
           else
@@ -2430,7 +2402,7 @@ jobs:
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
           
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_BOEFFLA_WL_BLOCKER CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2464,12 +2436,12 @@ jobs:
           # Tool host (resolve_btfids, dtc, dll.) pakai gcc Ubuntu; kernel tetap dikompilasi clang custom
           HOST="HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld HOSTAR=ar"
           make ARCH=arm64 LLVM=1 $HOST O=out "$DEFCONFIG_NAME"
-          # samakan dengan jalur build.sh (LTO=full)
+          # custom-tools memakai Thin LTO; android-tools memakai Full LTO
           scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_BOEFFLA_WL_BLOCKER CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2838,6 +2810,8 @@ jobs:
       - name: "📦 Create release package"
         if: needs.build-kernels.result == 'success'
         id: package
+        env:
+          TOOLCHAIN_TYPE: ${{ inputs.toolchain_type || 'android-tools' }}
         run: |
           set -e
 
@@ -2890,7 +2864,7 @@ jobs:
           |   • Custom Clang  / AOSP Clang r614150              |
           |                                                     |
           |  * YOUR AUTHORITY (ROOT & SECURITY) ~~~~~~~~~~~~~~~ |
-          |   • Vanilla & BakaSU (Multi Manager Support)        |
+          |   • Vanilla & KSU (Multi Manager Support)           |
           |   • Integrated with SUSFS (GKI A13-5.15)            |
           |   • Metamodule Nomount built-in Support             |
           |   • Baseband-guard v1 Support                       |
@@ -2910,7 +2884,22 @@ jobs:
           +--------------------- * - + - * ---------------------+
           Installing Cryo Kernel...
           EOF
-          
+
+          # Sesuaikan baris LTO di banner dengan mode LTO aktual (bukan teks statis)
+          LTO_TXT="Full"
+          [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TXT="Thin"
+          LTO_FILE=$(find ./artifacts -type f -name lto_info.txt -print -quit 2>/dev/null || true)
+          if [ -n "$LTO_FILE" ]; then
+            case "$(awk 'NR==1{print $2}' "$LTO_FILE")" in
+              thin) LTO_TXT="Thin" ;;
+              full) LTO_TXT="Full" ;;
+            esac
+          fi
+          OLD_LINE=$(grep -F 'Full LTO + Tick Rate 250 HZ' AnyKernel3/banner)
+          NEW_LINE="|   • $(printf '%-48s' "${LTO_TXT} LTO + Tick Rate 250 HZ")|"
+          awk -v old="$OLD_LINE" -v new="$NEW_LINE" '$0==old{print new;next}{print}' AnyKernel3/banner > AnyKernel3/banner.tmp
+          mv AnyKernel3/banner.tmp AnyKernel3/banner
+
           # Create ZIP
           DATE_WIB=$(TZ=Asia/Jakarta date +'%Y-%m-%d')
           ZIP_NAME="CryoTest${{ inputs.release_suffix != '' && format('-{0}', inputs.release_suffix) || '' }}-${DATE_WIB}.zip"
@@ -3068,6 +3057,16 @@ jobs:
           [ -n "$BT" ] && BUILD_TOOLS=$(head -n1 "$BT" | tr -d '\r\n')
           BUILD_TOOLS=$(printf '%s' "$BUILD_TOOLS" | esc)
 
+          LTO_TEXT="Full"
+          [ "$TOOLCHAIN_TYPE" = "custom-tools" ] && LTO_TEXT="Thin"
+          LTO_FILE=$(find ./artifacts -type f -name 'lto_info.txt' -print -quit 2>/dev/null || true)
+          if [ -n "$LTO_FILE" ]; then
+            case "$(awk 'NR==1{print $2}' "$LTO_FILE")" in
+              thin) LTO_TEXT="Thin" ;;
+              full) LTO_TEXT="Full" ;;
+            esac
+          fi
+
           if [ "$BUILD_RESULT" = "success" ] && [ "$JOB_STATUS" = "success" ]; then
             # ───── SUKSES ─────
             IMAGES=$(cd AnyKernel3 && ls Image.* 2>/dev/null | sed 's/^Image\.//' | paste -sd, - | sed 's/,/, /g')
@@ -3098,14 +3097,14 @@ jobs:
               "Branch" "android13-5.15 (GKI), kernel.lnx.5.15.r16-rel (CLO)" \
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
-              "LTO" "Full" \
+              "LTO" "${LTO_TEXT}" \
               "Tick Rate" "250 Hz" \
               "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
               "KSU Manager" "${MANAGER}" \
               "SUSFS" "${SUSFS_TEXT}" \
               "Droidspaces" "${DROIDSPACES_TEXT}" \
-              "Version" "Cryo-GKI-${DATE}, Cryo-CLO-${DATE}" \
+              "Version" "CryoTest-${DATE}" \
               "Build Tools" "${BUILD_TOOLS}")
 
             CLASSIC="<a href=\"${TITLE_URL}\"><b>Cryo Kernel · GKI + CLO</b></a>

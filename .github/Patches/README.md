@@ -12,6 +12,10 @@ Patch files in this directory are build inputs. Before changing or removing one,
 | `ksun-upstream-multi-manager.patch` | Same multi-manager feature set ported to upstream KernelSU-Next/KernelSU-Next `dev` (c0e44c7): Kbuild LIST replaces SIZE/HASH, `track_throne()` entry point, local `is_lock_held()`, uname helper in supercall.c; pershoot patch above unchanged | `KSUN` (upstream) manager setup in all four build workflows. |
 | `ksu-official-multi-manager.patch` | KernelSU Official multi-manager support, maintained in this repository | KSU manager setup in all three build workflows. | 
 | `crypto-lz4kd.patch` | LZ4KD encoder/decoder and crypto compressor (`CONFIG_CRYPTO_LZ4KD`) ported from `topnotchfreaks/kernel_msm-5.15` branch `zepharo`; verified to apply to both the `google` and `codelinaro` bases. Leaves zram untouched: the ROM's zram module selects it via `comp_algorithm`. | Gemink build workflow (input `lz4kdCompressor`). |
+| `boefflaWLB.patch` | Boeffla Wakelock Blocker v2.1.0 (flow-aware limiter with `safe_mode`, `grace_ms`, `flow_ms`, hard wakeups untouched). | Main GKI/CLO, Gemink, and Test build workflows. |
+| `gki_ptrace.patch` | Clears/passes `ptrace_message` to avoid stale PID leaks across ptrace stops/detaches. | Main GKI/CLO, Gemink, and Test build workflows. |
+| `unicode_bypass_fix_6.1-.patch` | UTF-8 empty-decomposition normalization fix in `fs/unicode/utf8-norm.c`. | Main GKI/CLO, Gemink, and Test build workflows. |
+| `susfs_stat_fix.rs` | Rust patcher helper used during GKICA SUSFS integration on `fs/stat.c`. | GKICA build workflow. |
 | `ds28e16-halt-after-3-reset-failures.patch` | Local DS28E16 reset handling change | Not referenced by the current build workflows. Confirm its intended source and target before wiring it into a build. |
 
 ## Maintenance
@@ -19,4 +23,4 @@ Patch files in this directory are build inputs. Before changing or removing one,
 - Keep the base revision and upstream URL in the patch header or in this table when updating a patch.
 - Search all `.github/workflows` files for the patch filename before renaming or deleting it.
 - The build workflows currently fetch some patches from repository branches at runtime. Keep those URLs and their branch names aligned with the intended build branch.
-- Two KowSU SUSFS patches are retained for different KowSU revisions; do not treat them as interchangeable without checking the matching manager source.
+- Support for KowSU + SUSFS patches (`kowsu-susfs`) has been removed; the workflows disable SUSFS with a warning when `KowSU` is selected.

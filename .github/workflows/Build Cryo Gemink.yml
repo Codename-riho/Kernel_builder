@@ -546,7 +546,6 @@ jobs:
           scripts/config --file "$CONFIG_FILE" \
             -e CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE \
             -e CONFIG_KALLSYMS \
-            -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_TCP_CONG_ADVANCED \
             -d CONFIG_TCP_CONG_BIC \
             -d CONFIG_TCP_CONG_HTCP \
@@ -561,7 +560,7 @@ jobs:
             -e CONFIG_TMPFS_POSIX_ACL \
             -e CONFIG_WQ_POWER_EFFICIENT_DEFAULT \
             -e CONFIG_PM_WAKELOCKS \
-            --set-val CONFIG_PM_WAKELOCKS_LIMIT 100 \
+            --set-val CONFIG_PM_WAKELOCKS_LIMIT 1000 \
             -e CONFIG_PM_WAKELOCKS_GC \
             -e CONFIG_SUSPEND \
             -e CONFIG_SUSPEND_FREEZER \
@@ -578,10 +577,14 @@ jobs:
             -d CONFIG_KERNEL_BZIP2 \
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
-            -e CONFIG_KPROFILES 
-          
-          # Remove duplicate lines safely
-          sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
+            -e CONFIG_KPROFILES
+
+          # CONFIG_KALLSYMS_ALL hanya diperlukan untuk varian KSU/KPM; rampingkan varian NoKSU
+          if [ "${{ matrix.ksu }}" = "ksu" ]; then
+            scripts/config --file "$CONFIG_FILE" -e CONFIG_KALLSYMS_ALL
+          else
+            scripts/config --file "$CONFIG_FILE" -d CONFIG_KALLSYMS_ALL
+          fi
 
           # Opsional: kompresor lz4kd. Hanya algoritma crypto-nya yang built-in; ZRAM dan
           # ZSMALLOC tetap modul bawaan ROM (zram.ko menerima algoritma crypto apa pun
@@ -636,81 +639,23 @@ jobs:
         run: |
           CONFIG_FILE="arch/arm64/configs/${{ env.DEFCONFIG_NAME }}"
 
-          case "${{ github.event.inputs.tickRate }}" in
-            default)
-              # nothing to add here (keep it default)
+          TICK_RAW="${{ github.event.inputs.tickRate }}"
+          HZ_VAL="${TICK_RAW%Hz}"
+          case "$HZ_VAL" in
+            100|250|300|500|600|750|1000)
+              scripts/config --file "$CONFIG_FILE" \
+                -d CONFIG_HZ_100 \
+                -d CONFIG_HZ_250 \
+                -d CONFIG_HZ_300 \
+                -d CONFIG_HZ_500 \
+                -d CONFIG_HZ_600 \
+                -d CONFIG_HZ_750 \
+                -d CONFIG_HZ_1000 \
+                -e CONFIG_NO_HZ_IDLE \
+                -e "CONFIG_HZ_${HZ_VAL}" \
+                --set-val CONFIG_HZ "$HZ_VAL"
               ;;
-            100Hz)
-              sed -i '/^CONFIG_HZ_100=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_250=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_300=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_1000=/d' "$CONFIG_FILE"
-              echo "CONFIG_NO_HZ_IDLE=y" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ=100" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ_100=y" >> "$CONFIG_FILE"
-              ;;
-            250Hz)
-              sed -i '/^CONFIG_HZ_100=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_250=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_300=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_1000=/d' "$CONFIG_FILE"
-              echo "CONFIG_NO_HZ_IDLE=y" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ=250" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ_250=y" >> "$CONFIG_FILE"
-              ;;
-            300Hz)
-              sed -i '/^CONFIG_HZ_100=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_250=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_300=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_1000=/d' "$CONFIG_FILE"
-              echo "CONFIG_NO_HZ_IDLE=y" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ=300" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ_300=y" >> "$CONFIG_FILE"
-              ;;
-            500Hz)
-              sed -i '/^CONFIG_HZ_100=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_250=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_300=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_500=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_600=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_750=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_1000=/d' "$CONFIG_FILE"
-              echo "CONFIG_NO_HZ_IDLE=y" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ=500" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ_500=y" >> "$CONFIG_FILE"
-              ;;
-            600Hz)
-              sed -i '/^CONFIG_HZ_100=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_250=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_300=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_500=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_600=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_750=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_1000=/d' "$CONFIG_FILE"
-              echo "CONFIG_NO_HZ_IDLE=y" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ=600" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ_600=y" >> "$CONFIG_FILE"
-              ;;
-            750Hz)
-              sed -i '/^CONFIG_HZ_100=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_250=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_300=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_500=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_600=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_750=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_1000=/d' "$CONFIG_FILE"
-              echo "CONFIG_NO_HZ_IDLE=y" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ=750" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ_750=y" >> "$CONFIG_FILE"
-              ;;
-            1000Hz)
-              sed -i '/^CONFIG_HZ_100=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_250=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_300=/d' "$CONFIG_FILE"
-              sed -i '/^CONFIG_HZ_1000=/d' "$CONFIG_FILE"
-              echo "CONFIG_NO_HZ_IDLE=y" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ=1000" >> "$CONFIG_FILE"
-              echo "CONFIG_HZ_1000=y" >> "$CONFIG_FILE"
+            default|"")
               ;;
           esac
 
@@ -1476,10 +1421,10 @@ jobs:
               NEED_SUSFS_PATCH=0
               ;;
             KowSU)
-             REPO="KOWX712/KernelSU"
-             SETUP_BRANCH=master
-             DEFAULT_REF=master
-             NEED_SUSFS_PATCH=1   # SUSFS lewat patch khusus KowSU (kowsu-susfs)
+              REPO="KOWX712/KernelSU"
+              SETUP_BRANCH=master
+              DEFAULT_REF=master
+              NEED_SUSFS_PATCH=0   # Dukungan patch kowsu-susfs telah dihapus dari repo
               ;;
             SukiSU-Nova+KPM)
               REPO="SukiSU-Nova/SukiSU-Nova"   # sebelumnya SukiSU-Ultra/SukiSU-Ultra
@@ -1600,40 +1545,9 @@ jobs:
           if [ "${SUSFS_SUPPORT:-false}" != "true" ]; then
             echo "ℹ️ SUSFS nonaktif, patch SUSFS manager dilewati."
           elif [ "$KSU_MANAGER" = "KowSU" ]; then
-            # KowSU tidak cocok dengan 10_enable_susfs_for_ksu.patch upstream (sucompat/supercall
-            # sudah diubah, dan hook syscall-table diganti hook manual SUSFS). Pakai patch KowSU
-            # yang sudah di-merge. Dicoba dari yang terbaru ke yang lama; yang pertama cocok dipakai.
-            #   kowsu-susfs-9c3618d: dibuat terhadap KowSU master 9c3618d (2026-11-29)
-            #   kowsu-susfs-44758e1: dibuat terhadap KowSU 44758e1 (lebih lama)
-            KOWSU_PATCH_BASE="https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/${{ github.ref_name }}/.github/Patches/kowsu-susfs"
-            KOWSU_PATCH_NAMES="kowsu-susfs-9c3618d.patch kowsu-susfs-44758e1.patch"
-            KOWSU_DONE=0
-            for KOWSU_NAME in $KOWSU_PATCH_NAMES; do
-              KOWSU_PATCH_URL="$KOWSU_PATCH_BASE/$KOWSU_NAME"
-              KOWSU_PATCH="$TMPD/$KOWSU_NAME"
-              curl -fsSL --retry 3 --retry-delay 2 -o "$KOWSU_PATCH" "$KOWSU_PATCH_URL" && [ -s "$KOWSU_PATCH" ] \
-                || die "Gagal unduh patch KowSU+SUSFS: $KOWSU_PATCH_URL"
-              if patch -d "$KSU_ROOT" -p1 -R --batch --dry-run -s -f < "$KOWSU_PATCH" >/dev/null 2>&1; then
-                echo "✅ Patch SUSFS sudah terpasang di KowSU ($KOWSU_NAME)"
-                KOWSU_DONE=1
-                break
-              elif patch -d "$KSU_ROOT" -p1 --forward --batch --dry-run < "$KOWSU_PATCH" >"$TMPD/kowsu-dry.log" 2>&1; then
-                patch -d "$KSU_ROOT" -p1 --forward --batch -s --no-backup-if-mismatch < "$KOWSU_PATCH" \
-                  || die "Patch KowSU+SUSFS ($KOWSU_NAME) gagal saat diterapkan"
-                echo "✅ Patch SUSFS berhasil dipasang di KowSU ($KOWSU_NAME)"
-                grep -qi "fuzz" "$TMPD/kowsu-dry.log" && echo "::warning::Patch KowSU+SUSFS ($KOWSU_NAME) diterapkan dengan fuzz; periksa hasilnya."
-                KOWSU_DONE=1
-                break
-              else
-                echo "ℹ️ $KOWSU_NAME tidak cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}, mencoba patch berikutnya..."
-              fi
-            done
-            if [ "$KOWSU_DONE" != 1 ]; then
-              cat "$TMPD/kowsu-dry.log"
-              echo "::warning::Tidak ada patch KowSU+SUSFS ($KOWSU_PATCH_NAMES) yang cocok dengan KowSU ref ${KSU_REF:-${KSU_REF_USED:-?}}. SUSFS dinonaktifkan untuk build ini."
-              SUSFS_SUPPORT=false
-              echo "SUSFS_SUPPORT=false" >> "$GITHUB_ENV"
-            fi
+            echo "::warning::Dukungan KowSU + SUSFS telah dihentikan (patch kowsu-susfs dihapus). SUSFS dinonaktifkan untuk build ini."
+            SUSFS_SUPPORT=false
+            echo "SUSFS_SUPPORT=false" >> "$GITHUB_ENV"
           elif [ "${NEED_SUSFS_PATCH:-0}" != 1 ]; then
             echo "✅ $KSU_MANAGER sudah memakai SUSFS bawaan. Patch manual dilewati."
           else
@@ -2807,7 +2721,7 @@ jobs:
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
           
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_BOEFFLA_WL_BLOCKER CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2851,7 +2765,7 @@ jobs:
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_LRU_GEN_ENABLED CONFIG_WQ_POWER_EFFICIENT_DEFAULT CONFIG_BOEFFLA_WL_BLOCKER CONFIG_KPROFILES CONFIG_ZRAM_DEF_COMP_LZ4${{ inputs.lz4kdCompressor && ' CONFIG_CRYPTO_LZ4KD' || '' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -3276,7 +3190,7 @@ jobs:
           |   • Custom Clang  / AOSP Clang r614150              |
           |                                                     |
           |  * YOUR AUTHORITY (ROOT & SECURITY) ~~~~~~~~~~~~~~~ |
-          |   • Vanilla & BakaSU (Multi Manager Support)        |
+          |   • Vanilla & KSU (Multi Manager Support)           |
           |   • Integrated with SUSFS (GKI A13-5.15)            |
           |   • Metamodule Nomount built-in Support             |
           |   • Baseband-guard v1 Support                       |
@@ -3359,8 +3273,6 @@ jobs:
           LTO_INPUT: ${{ inputs.LtoOptimizations }}
           TICK_INPUT: ${{ inputs.tickRate }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RELEASE_TAG: "CryoStock"                         # must match tag_name of the release step
-          RELEASE_OUTCOME: ${{ steps.release.outcome }}    # success / skipped / failure (empty if no release step)
           TG_RICH: "true"                                  # false = always use classic HTML message
         run: |
           set -uo pipefail
@@ -3510,7 +3422,7 @@ jobs:
               "Kernel Mode?" "Gemink" \
               "SUSFS" "${SUSFS_TEXT}" \
               "Droidspaces" "${DROIDSPACES_TEXT}" \
-              "Version" "Cryo-GKI-${DATE}, Cryo-CLO-${DATE}" \
+              "Version" "CryoGemink-${DATE}" \
               "Build Tools" "${BUILD_TOOLS}")
 
             CLASSIC="<a href=\"${TITLE_URL}\"><b>Cryo Kernel · GKI + CLO</b></a>
