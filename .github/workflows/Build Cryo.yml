@@ -1796,7 +1796,14 @@ jobs:
             echo 'KBUILD_CFLAGS += -Wno-implicit-function-declaration' >> Makefile
           fi
           # Tool host (dtc): redam peringatan clang baru. Harus KBUILD_HOSTCFLAGS, bukan HOSTCFLAGS.
-          echo 'KBUILD_HOSTCFLAGS += -Wno-unused-but-set-global' >> Makefile
+          # -Wno-unused-but-set-global hanya dikenal clang; HOSTCC gcc Ubuntu menolaknya
+          # ("unrecognized command-line option" di log). Pasang hanya bila HOSTCC clang.
+          printf '%s\n' \
+            'ifneq ($(findstring clang,$(shell $(HOSTCC) --version 2>/dev/null)),)' \
+            'KBUILD_HOSTCFLAGS += -Wno-unused-but-set-global' \
+            'endif' >> Makefile
+          # scripts/basic/cc-wrapper.c (ada di source kernel): write() tanpa cek return
+          echo 'KBUILD_HOSTCFLAGS += -Wno-unused-result' >> Makefile
           # HDRTEST (usr/include) memakai UAPI_CFLAGS sendiri (-std=c90) dan mengabaikan
           # KBUILD_CFLAGS, jadi "// comment" di header uapi vendor (mis. sail_mbox.h)
           # memicu -Wcomment. Redam langsung di flag header-test.
