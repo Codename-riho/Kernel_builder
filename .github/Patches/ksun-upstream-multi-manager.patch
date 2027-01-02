@@ -33,10 +33,13 @@ The pershoot patch is unchanged and remains the one for dev-susfs.
  kernel/manager/throne_tracker.c   | 671 +++++++++++++++++++++++++++++++++++++-
  kernel/manager/throne_tracker.h   |  24 ++
  kernel/policy/allowlist.c         |   2 +-
- kernel/supercall/dispatch.c       | 492 +++++++++++++++++++++++++++-
+ kernel/supercall/dispatch.c       | 496 +++++++++++++++++++++++++++-
  kernel/supercall/supercall.c      |  51 ++-
  kernel/supercall/supercall.h      |   2 +
- 10 files changed, 1693 insertions(+), 70 deletions(-)
+ kernel/hook/syscall_hook_manager.c |   8 +++
+ kernel/hook/syscall_hook_manager.h |   1 +
+ uapi/supercall.h                 |   4 +++
+ 13 files changed, 1723 insertions(+), 70 deletions(-)
 
 diff --git a/kernel/Kbuild b/kernel/Kbuild
 index 17febd0..d300568 100644
@@ -1055,7 +1058,7 @@ index d0b0c0c..8256ebd 100644
  	}
  	pr_info("manager pkg: %s\n", pkg);
  	target_pkg = pkg;
-@@ -77,11 +377,47 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
+@@ -77,11 +377,53 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
  
  	list_for_each_entry (np, list, list) {
  		if (strncmp(np->package, target_pkg, KSU_MAX_PACKAGE_NAME) == 0) {
@@ -1072,8 +1075,14 @@ index d0b0c0c..8256ebd 100644
 +				if (scan_preferred != KSU_INVALID_APPID ? np->uid != scan_preferred :
 +									scan_src != KSU_SIGN_DYNAMIC)
 +					break;
-+				if (ksu_manager_slot_of(np->uid) >= 0)
-+					return true; // already crowned
++				if (ksu_manager_slot_of(np->uid) >= 0) {
++					int slot = ksu_manager_slot_of(np->uid);
++
++					// The verified APK may already own the slot. A successful
++					// explicit grant must still be visible to GET_MANAGERS.
++					WRITE_ONCE(manager_granted[slot], true);
++					return true;
++				}
 +				// refuse before revoking anything: the current manager must not be
 +				// lost to a request that cannot be crowned anyway
 +				if (np->uid < KSU_FIRST_APP_APPID || np->uid > KSU_LAST_APP_APPID)
@@ -1524,19 +1533,73 @@ index 7ffafbb..a87f1af 100644
          // we should not umount on manager!
          return false;
      }
+diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manager.c
+index 4c7bb1a..5e7f193 100644
+--- a/kernel/hook/syscall_hook_manager.c
++++ b/kernel/hook/syscall_hook_manager.c
+@@ -235,1 +235,9 @@
+ #endif
++bool ksu_syscall_hook_manager_ready(void)
++{
++#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++    return READ_ONCE(sys_enter_registered);
++#else
++    return false;
++#endif
++}
+diff --git a/kernel/hook/syscall_hook_manager.h b/kernel/hook/syscall_hook_manager.h
+index 76d01af..07e350c 100644
+--- a/kernel/hook/syscall_hook_manager.h
++++ b/kernel/hook/syscall_hook_manager.h
+@@ -5,3 +5,4 @@
+ void ksu_syscall_hook_manager_init(void);
+ void ksu_syscall_hook_manager_exit(void);
++bool ksu_syscall_hook_manager_ready(void);
+ #endif
+diff --git a/uapi/supercall.h b/uapi/supercall.h
+index 1b3421f..cd8177a 100644
+--- a/uapi/supercall.h
++++ b/uapi/supercall.h
+@@ -43,3 +43,7 @@ static const __u32 KSU_GET_INFO_FLAG_BUNDLED = (1U << 4);
+ /* The preinit runner will run module preinit actions on boot */
+ static const __u32 KSU_GET_INFO_FLAG_PREINIT = (1U << 5);
++/* Hook backend information, consumed by newer downstream managers too. */
++static const __u32 KSU_GET_INFO_FLAG_HOOK_TRACEPOINT = (1U << 6);
++static const __u32 KSU_GET_INFO_FLAG_HOOK_SUSFS_INLINE = (1U << 7);
++static const __u32 KSU_GET_INFO_FLAG_HOOK_READY = (1U << 8);
+ struct ksu_get_info_cmd {
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
 index 9f0bb00..c57e156 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
-@@ -18,6 +18,8 @@
- #include "runtime/ksud_boot.h"
- #include "feature/kernel_umount.h"
+@@ -20,1 +20,3 @@
  #include "manager/manager_identity.h"
 +#include "manager/apk_sign.h"
 +#include "manager/throne_tracker.h"
- #include "selinux/selinux.h"
- #include "infra/file_wrapper.h"
+@@ -23,1 +25,2 @@
  #include "hook/tp_marker.h"
++#include "hook/syscall_hook_manager.h"
+@@ -63,5 +66,10 @@ static int do_get_info(void __user *arg)
+     if (ksu_preinit_enabled_param() && !ksu_late_loaded) {
+         cmd.flags |= KSU_GET_INFO_FLAG_PREINIT;
+     }
++#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
++    if (ksu_syscall_hook_manager_ready())
++        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
++#endif
+     cmd.features = KSU_FEATURE_MAX;
+     cmd.uapi_version = KERNEL_SU_UAPI_VERSION;
+@@ -98,4 +107,9 @@ static int do_get_info_legacy(void __user *arg)
+     if (ksu_late_loaded) {
+         cmd.flags |= KSU_GET_INFO_FLAG_LATE_LOAD;
+     }
++#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && defined(CONFIG_TRACEPOINTS)
++    cmd.flags |= KSU_GET_INFO_FLAG_HOOK_TRACEPOINT;
++    if (ksu_syscall_hook_manager_ready())
++        cmd.flags |= KSU_GET_INFO_FLAG_HOOK_READY;
++#endif
+     cmd.features = KSU_FEATURE_MAX;
 @@ -355,8 +357,11 @@ static int do_uid_should_umount(void __user *arg)
  static int do_get_manager_appid(void __user *arg)
  {
