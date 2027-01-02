@@ -1797,6 +1797,12 @@ jobs:
           fi
           # Tool host (dtc): redam peringatan clang baru. Harus KBUILD_HOSTCFLAGS, bukan HOSTCFLAGS.
           echo 'KBUILD_HOSTCFLAGS += -Wno-unused-but-set-global' >> Makefile
+          # HDRTEST (usr/include) memakai UAPI_CFLAGS sendiri (-std=c90) dan mengabaikan
+          # KBUILD_CFLAGS, jadi "// comment" di header uapi vendor (mis. sail_mbox.h)
+          # memicu -Wcomment. Redam langsung di flag header-test.
+          if [ -f usr/include/Makefile ] && grep -q '^UAPI_CFLAGS' usr/include/Makefile; then
+            echo 'UAPI_CFLAGS += -Wno-comment' >> usr/include/Makefile
+          fi
           
           echo "✅ Flag Makefile ($TOOLCHAIN_TYPE) ditambahkan"
 
