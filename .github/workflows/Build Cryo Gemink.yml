@@ -137,6 +137,11 @@ on:
         options:
           - "reflex + vorpal"
           - "none"
+      zramLz4kd:
+        description: "ZRAM lz4kd: ZRAM+ZSMALLOC built-in, kompresor default lz4kd (eksperimental; ROM yang memuat zram.ko dari system_dlkm bisa bentrok)"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-kernels:
@@ -531,8 +536,11 @@ jobs:
             "https://raw.githubusercontent.com/topnotchfreaks/kernel_patches/${TN_REF}/0001-scripts-do-not-ship-full-auto_localversion.patch" \
             "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/unicode_bypass_fix_6.1-.patch" \
             "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/gki_ptrace.patch" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/boefflaWLB.patch" \
-            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/zram-lz4kd.patch")
+            "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/boefflaWLB.patch")
+
+          if [ "${{ inputs.zramLz4kd }}" = "true" ]; then
+            apply_patch "https://raw.githubusercontent.com/Codename-riho/Kernel_builder/refs/heads/Builders/.github/Patches/zram-lz4kd.patch"
+          fi
             
           # Use scripts/config for safe config manipulation
           scripts/config --file "$CONFIG_FILE" \
@@ -559,12 +567,8 @@ jobs:
             -e CONFIG_SUSPEND_FREEZER \
             -e CONFIG_LRU_GEN \
             -e CONFIG_LRU_GEN_ENABLED \
-            -e CONFIG_ZSMALLOC \
-            -e CONFIG_ZRAM \
             -e CONFIG_CRYPTO_LZ4 \
-            -e CONFIG_CRYPTO_LZ4KD \
-            -e CONFIG_ZRAM_DEF_COMP_LZ4KD \
-            -d CONFIG_ZRAM_DEF_COMP_LZ4 \
+            -e CONFIG_ZRAM_DEF_COMP_LZ4 \
             -e CONFIG_CRYPTO_LZO \
             -d CONFIG_ZRAM_DEF_COMP_LZORLE \
             -d CONFIG_ZRAM_DEF_COMP_LZO \
@@ -578,6 +582,16 @@ jobs:
           
           # Remove duplicate lines safely
           sed -i '/ZRAM_DEF_COMP_LZO/d' "$CONFIG_FILE" || true
+
+          # Opsional: zram lz4kd (ZRAM dan ZSMALLOC built-in, karena hanya Image yang dibuild)
+          if [ "${{ inputs.zramLz4kd }}" = "true" ]; then
+            scripts/config --file "$CONFIG_FILE" \
+              -e CONFIG_ZSMALLOC \
+              -e CONFIG_ZRAM \
+              -e CONFIG_CRYPTO_LZ4KD \
+              -e CONFIG_ZRAM_DEF_COMP_LZ4KD \
+              -d CONFIG_ZRAM_DEF_COMP_LZ4
+          fi
 
 
           #Petakan konfigurasi otomatis untuk shuedule
@@ -2781,7 +2795,7 @@ jobs:
           echo "$VARIANT_NAME $LTO_MODE" > "$WORK_DIR/lto_info.txt"
           echo "  ℹ Active LTO Mode: $LTO_MODE"
           
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 ${{ inputs.zramLz4kd && 'CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD' || 'CONFIG_ZRAM_DEF_COMP_LZ4' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2825,7 +2839,7 @@ jobs:
           make ARCH=arm64 LLVM=1 $HOST O=out olddefconfig
 
           # Pastikan config penting tidak hilang setelah resolusi dependensi
-          CHECK_LIST="CONFIG_TCP_CONG_BBR3 CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
+          CHECK_LIST="CONFIG_TCP_CONG_BBR3 ${{ inputs.zramLz4kd && 'CONFIG_ZRAM CONFIG_ZRAM_DEF_COMP_LZ4KD' || 'CONFIG_ZRAM_DEF_COMP_LZ4' }} CONFIG_CRYPTO_LZO CONFIG_DEBUG_INFO_BTF"
           CHECK_LIST="$CHECK_LIST${EXTRA_CHECK_CONFIGS:+ $EXTRA_CHECK_CONFIGS}"
           if [ "$ENABLE_KSU" = "true" ]; then
             CHECK_LIST="$CHECK_LIST CONFIG_KSU"
@@ -2856,13 +2870,13 @@ jobs:
 
           # Diagnosa ZRAM/LZ4: hanya dicetak kalau LZ4 tidak aktif
           case "$ENABLED" in
-            *" CONFIG_ZRAM_DEF_COMP_LZ4KD "*) ;;
+            *" CONFIG_ZRAM_DEF_COMP_LZ4KD "*|*" CONFIG_ZRAM_DEF_COMP_LZ4 "*) ;;
             *)
               echo "::group::Diagnosa ZRAM/LZ4KD"
               echo "== ZRAM/LZ4 di .config"
               grep -nE 'CONFIG_ZRAM([= ]|_DEF)|CONFIG_ZSMALLOC|CONFIG_CRYPTO_LZ4' out/.config || echo "(tidak ada entri ZRAM/LZ4 sama sekali)"
               echo "== Kconfig zram"
-              grep -n -B1 -A3 'ZRAM_DEF_COMP_LZ4KD' drivers/block/zram/Kconfig 2>/dev/null || echo "(ZRAM_DEF_COMP_LZ4KD tidak ada di Kconfig tree ini; patch zram-lz4kd belum terpasang?)"
+              grep -n -B1 -A3 'ZRAM_DEF_COMP_LZ4' drivers/block/zram/Kconfig 2>/dev/null || echo "(ZRAM_DEF_COMP_LZ4 tidak ada di Kconfig tree ini)"
               echo "::endgroup::"
               ;;
           esac
