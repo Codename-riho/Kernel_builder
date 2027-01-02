@@ -522,7 +522,12 @@ jobs:
             -d CONFIG_KERNEL_BZIP2 \
             -d CONFIG_KERNEL_UNCOMPRESSED \
             -e CONFIG_NO_HZ_IDLE \
-            -e CONFIG_HZ_250 \
+            -d CONFIG_HZ_100 \
+            -d CONFIG_HZ_250 \
+            -d CONFIG_HZ_500 \
+            -d CONFIG_HZ_1000 \
+            -e CONFIG_HZ_300 \
+            --set-val CONFIG_HZ 300 \
             -e CONFIG_KPROFILES 
           
           # Remove duplicate lines safely
@@ -2891,7 +2896,7 @@ jobs:
           +--------------------- * - + - * ---------------------+
           |                                                     |
           |  * CRYO AUTHORITY ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ |
-          |   • Full LTO + Tick Rate 250 HZ                     |
+          |   • Full LTO + Tick Rate 300 HZ                     |
           |   • Extra TCP Congestion With BBR v3 Support        |
           |   • Seasoned Stock Kernel                           |
           |                                                     |
@@ -3108,7 +3113,7 @@ jobs:
               "Device" "${DEVICE_NAME}")
             CONF=$(printf '%-12s : %s\n' \
               "LTO" "Full" \
-              "Tick Rate" "250 Hz" \
+              "Tick Rate" "300 Hz" \
               "Kernel Mode?" "Daily" \
               "Images" "${IMAGES}" \
               "Variant" "${VARIANT_TEXT}" \
